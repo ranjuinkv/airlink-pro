@@ -1,11 +1,10 @@
 /**
- * AirLink Pro — 16:9 Horizontal Broadcast Camera Publisher
- * Features:
- *  - Strict 16:9 Horizontal Landscape output (auto-crops portrait sensor to 16:9!)
- *  - Simultaneous Local HD Recording while Live (saves directly to Android Gallery or Browser Downloads)
- *  - Automatic 4G/5G HTTPS Relay Fallback (works on Jio/Airtel/Vi 4G/5G CGNAT!)
- *  - Studio Talkback (IFB) audio over WebRTC + 4G/5G Relay
- *  - ON AIR / STANDBY Tally + Remote Camera Control
+ * AirLink Pro — 16:9 Horizontal Broadcast Camera Publisher (Rock-Solid v2.1)
+ * Fixes:
+ *  - Non-blocking camera startup with graceful constraint fallback
+ *  - Unified single MediaRecorder (simultaneous 4G/5G Relay + Local Gallery Recording with ZERO dual-encoder conflicts!)
+ *  - Immediate fresh keyframe/header when Studio or vMix requests Relay
+ *  - Live visual bytes-sent telemetry on phone HUD
  * Developed by Ranju
  */
 
@@ -59,8 +58,8 @@
   } catch (_) {}
 
   // State
-  let rawStream = null;       // Raw hardware camera + mic stream
-  let broadcastStream = null; // Guaranteed 16:9 Horizontal Landscape video + mic stream!
+  let rawStream = null;
+  let broadcastStream = null;
   let landscapeCanvas = null;
   let landscapeCtx = null;
   let landscapeVideoEl = null;
@@ -75,24 +74,23 @@
   let batteryPct = null;
   let wakeLock = null;
   let rotateDismissed = false;
-  let currentTransport = 'WebRTC';
+  let currentTransport = 'Connecting';
 
-  // Local Simultaneous Recording state
-  let localRecorder = null;
-  let recordedChunks = [];
+  // Unified MediaRecorder State (handles BOTH 4G/5G Relay AND Local Gallery Recording cleanly!)
+  let unifiedRecorder = null;
+  let unifiedMimeType = '';
+  let relayStreaming = false;
+  let relayInitSent = false;
+  let relayBytesSent = 0;
+
   let isRecording = false;
+  let recordedChunks = [];
   let recStartedAt = 0;
   let recInterval = null;
-
-  // 4G/5G HTTPS Relay Publisher state
-  let relayRecorder = null;
-  let relayActive = false;
-  let relayInitSent = false;
 
   // WebRTC Viewer Peers
   const viewerPeers = new Map();
 
-  // Toast helper
   let toastTimer = null;
   function showSaveToast(msg) {
     saveToast.textContent = msg;
@@ -101,11 +99,9 @@
     toastTimer = setTimeout(() => saveToast.classList.remove('show'), 3500);
   }
 
-  // Orientation check (prompt user to rotate phone horizontally for 16:9 TV broadcast)
   function checkOrientation() {
     const isPortrait = window.innerHeight > window.innerWidth;
     const isNativeAndroid = Boolean(window.AirLinkAndroid);
-    // Native Android app is already locked to landscape in AndroidManifest.xml
     if (isPortrait && !rotateDismissed && !isNativeAndroid && setupModal.classList.contains('hidden')) {
       rotateOverlay.classList.add('show');
     } else {
@@ -119,18 +115,14 @@
     rotateOverlay.classList.remove('show');
   });
 
-  async function tryLockLandscape() {
+  function tryLockLandscapeNonBlocking() {
     try {
-      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-        await document.documentElement.requestFullscreen().catch(() => {});
-      }
       if (screen.orientation && screen.orientation.lock) {
-        await screen.orientation.lock('landscape').catch(() => {});
+        screen.orientation.lock('landscape').catch(() => {});
       }
     } catch (_) {}
   }
 
-  // Battery telemetry
   if (navigator.getBattery) {
     navigator.getBattery().then((bat) => {
       const updateBat = () => {
@@ -153,7 +145,6 @@
 
   // ==========================================================
   // Guaranteed 16:9 Horizontal Landscape Video Stream Builder
-  // Even if mobile sensor outputs portrait, center-crops cleanly to 16:9!
   // ==========================================================
   function stopLandscapePipeline() {
     if (landscapeRaf) {
@@ -174,12 +165,12 @@
     const w = settings.width || 0;
     const h = settings.height || 0;
 
-    // If hardware camera is already true horizontal (width > height), use direct zero-overhead track!
-    if (w > 0 && h > 0 && w >= h) {
+    // If hardware camera already outputs landscape (or unknown dims while phone is locked landscape), use direct track!
+    if ((w > 0 && h > 0 && w >= h) || (w === 0 && window.innerWidth >= window.innerHeight)) {
       return raw;
     }
 
-    // Otherwise (phone held vertically or portrait sensor), normalize cleanly to 16:9 Horizontal via canvas!
+    // Center-crop portrait sensor cleanly to 16:9 Horizontal via offscreen canvas
     landscapeCanvas = document.createElement('canvas');
     landscapeCanvas.width = preset.width;
     landscapeCanvas.height = preset.height;
@@ -191,7 +182,7 @@
     landscapeVideoEl.srcObject = raw;
     landscapeVideoEl.play().catch(() => {});
 
-    const targetRatio = preset.width / preset.height; // 16:9
+    const targetRatio = preset.width / preset.height;
 
     function drawFrame() {
       if (!landscapeVideoEl || !landscapeCtx) return;
@@ -221,29 +212,35 @@
   }
 
   // =========================
-  // Camera Capture & Controls
+  // Camera Capture with Graceful Fallback
   // =========================
   async function startCamera(quality = currentQuality, facing = facingMode) {
     const preset = window.AirLinkConfig.QUALITY_PRESETS[quality] || window.AirLinkConfig.QUALITY_PRESETS['720p'];
 
-    const constraints = {
-      video: {
-        facingMode: { ideal: facing },
-        width: { ideal: preset.width },
-        height: { ideal: preset.height },
-        aspectRatio: { ideal: 16 / 9 },
-        frameRate: { ideal: preset.frameRate }
-      },
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      }
-    };
+    let newRaw;
+    try {
+      newRaw = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: facing },
+          width: { ideal: preset.width },
+          height: { ideal: preset.height },
+          frameRate: { ideal: preset.frameRate }
+        },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+    } catch (firstErr) {
+      // Fallback for strict Android/iOS camera drivers
+      console.warn('[Reporter] Retrying simple camera constraints:', firstErr.message);
+      newRaw = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing },
+        audio: true
+      });
+    }
 
-    const newRaw = await navigator.mediaDevices.getUserMedia(constraints);
-
-    // Stop previous hardware stream
     if (rawStream) {
       rawStream.getTracks().forEach((t) => t.stop());
     }
@@ -252,16 +249,15 @@
     facingMode = facing;
     torchOn = false;
 
-    // Preserve mute state
     rawStream.getAudioTracks().forEach((t) => (t.enabled = !micMuted));
 
     broadcastStream = buildGuaranteedLandscapeStream(rawStream, preset);
     cameraPreview.srcObject = broadcastStream;
+    cameraPreview.play().catch(() => {});
     qualityLabel.textContent = currentQuality;
     qualitySelect.value = currentQuality;
     torchBtn.classList.remove('active');
 
-    // Seamlessly replace tracks on all active WebRTC viewers
     const newVideoTrack = broadcastStream.getVideoTracks()[0];
     const newAudioTrack = broadcastStream.getAudioTracks()[0];
 
@@ -276,10 +272,9 @@
       await window.AirLinkConfig.applyVideoBitrate(pc, currentQuality);
     }
 
-    // Restart 4G/5G relay recorder if currently active
-    if (relayActive) {
-      stopRelayStream();
-      startRelayStream();
+    // Restart unified recorder if recording or relaying
+    if (relayStreaming || isRecording) {
+      restartUnifiedRecorder(false);
     }
 
     sendTelemetry();
@@ -321,9 +316,10 @@
     }
   }
 
-  // ============================================
-  // Simultaneous Local Recording while Live!
-  // ============================================
+  // =========================================================================
+  // UNIFIED SINGLE MEDIARECORDER (Simultaneous 4G/5G Relay + Local Recording!)
+  // Uses ONLY ONE hardware video encoder so Android NEVER drops or hangs!
+  // =========================================================================
   function formatDuration(ms) {
     const totalSec = Math.floor(ms / 1000);
     const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
@@ -331,57 +327,138 @@
     return `${mins}:${secs}`;
   }
 
-  function startLocalRecording() {
-    if (isRecording || !broadcastStream || typeof MediaRecorder === 'undefined') return;
-    const mimeType = window.AirLinkConfig.pickRecorderMimeType();
-    recordedChunks = [];
-
-    try {
-      const options = mimeType
-        ? { mimeType, videoBitsPerSecond: 3500000 }
-        : { videoBitsPerSecond: 3500000 };
-      localRecorder = new MediaRecorder(broadcastStream, options);
-
-      localRecorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunks.push(ev.data);
-        }
-      };
-
-      localRecorder.onstop = () => {
-        saveRecordedFile(mimeType);
-      };
-
-      localRecorder.start(1000); // Flush chunks every 1s for crash safety
-      isRecording = true;
-      recStartedAt = Date.now();
-      recBadge.classList.add('active');
-      recToggleBtn.classList.add('danger');
-      recToggleBtn.textContent = '⏹️ STOP REC';
-      recTimer.textContent = 'REC 00:00';
-
-      clearInterval(recInterval);
-      recInterval = setInterval(() => {
-        recTimer.textContent = `REC ${formatDuration(Date.now() - recStartedAt)}`;
-      }, 500);
-
-      sendTelemetry();
-    } catch (err) {
-      console.error('[Reporter] Local recording failed:', err);
+  function stopUnifiedRecorder(savePendingRecording) {
+    const rec = unifiedRecorder;
+    unifiedRecorder = null;
+    if (rec) {
+      rec.ondataavailable = null;
+      rec.onstop = null;
+      try {
+        if (rec.state !== 'inactive') rec.stop();
+      } catch (_) {}
+    }
+    if (savePendingRecording && recordedChunks.length > 0) {
+      saveRecordedFile(unifiedMimeType);
     }
   }
 
+  function startUnifiedRecorder() {
+    if (!broadcastStream || typeof MediaRecorder === 'undefined') return;
+    if (unifiedRecorder && unifiedRecorder.state === 'recording') return;
+
+    unifiedMimeType = window.AirLinkConfig.pickRecorderMimeType() || 'video/webm';
+    const preset = window.AirLinkConfig.QUALITY_PRESETS[currentQuality] || window.AirLinkConfig.QUALITY_PRESETS['720p'];
+    const bitrate = Math.min(preset.maxBitrate, 1600000);
+
+    relayInitSent = false;
+
+    try {
+      const opts = MediaRecorder.isTypeSupported(unifiedMimeType)
+        ? { mimeType: unifiedMimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 64000 }
+        : { videoBitsPerSecond: bitrate };
+
+      const rec = new MediaRecorder(broadcastStream, opts);
+      unifiedRecorder = rec;
+
+      rec.ondataavailable = async (ev) => {
+        if (!ev.data || ev.data.size === 0) return;
+
+        // 1. Save chunk for simultaneous local recording if enabled
+        if (isRecording) {
+          recordedChunks.push(ev.data);
+        }
+
+        // 2. Relay chunk over HTTPS Socket.IO to Studio & vMix if relay is active
+        if (relayStreaming && isLive && socket && socket.connected) {
+          try {
+            const buf = await ev.data.arrayBuffer();
+            const isInit = !relayInitSent;
+            relayInitSent = true;
+            relayBytesSent += buf.byteLength;
+            socket.emit('relay-chunk', {
+              isInit,
+              mimeType: unifiedMimeType,
+              data: buf
+            });
+            const mb = (relayBytesSent / (1024 * 1024)).toFixed(1);
+            transportLabel.textContent = `📡 Relay ${mb}MB`;
+          } catch (_) {}
+        }
+      };
+
+      rec.start(250); // 250ms chunks for low-latency 4G/5G live relay & crash-safe recording
+    } catch (err) {
+      console.error('[Reporter] Unified MediaRecorder failed:', err);
+      transportLabel.textContent = '⚠️ Rec Err';
+    }
+  }
+
+  function restartUnifiedRecorder(saveRecordingFirst) {
+    stopUnifiedRecorder(saveRecordingFirst);
+    if (relayStreaming || isRecording) {
+      startUnifiedRecorder();
+    }
+  }
+
+  function startLocalRecording() {
+    if (isRecording || !broadcastStream) return;
+    recordedChunks = [];
+    isRecording = true;
+    recStartedAt = Date.now();
+    recBadge.classList.add('active');
+    recToggleBtn.classList.add('danger');
+    recToggleBtn.textContent = '⏹️ STOP REC';
+    recTimer.textContent = 'REC 00:00';
+
+    clearInterval(recInterval);
+    recInterval = setInterval(() => {
+      recTimer.textContent = `REC ${formatDuration(Date.now() - recStartedAt)}`;
+    }, 500);
+
+    // Start fresh recorder so recorded file begins with a valid WebM header!
+    restartUnifiedRecorder(false);
+    sendTelemetry();
+  }
+
   function stopLocalRecording() {
-    if (!isRecording || !localRecorder) return;
+    if (!isRecording) return;
     isRecording = false;
     clearInterval(recInterval);
     recBadge.classList.remove('active');
     recToggleBtn.classList.remove('danger');
     recToggleBtn.textContent = '⏺️ REC';
-    try {
-      if (localRecorder.state !== 'inactive') localRecorder.stop();
-    } catch (_) {}
+
+    if (recordedChunks.length > 0) {
+      saveRecordedFile(unifiedMimeType);
+    }
+
+    if (!relayStreaming) {
+      stopUnifiedRecorder(false);
+    }
     sendTelemetry();
+  }
+
+  function activateRelayStream(forceFreshHeader = false) {
+    if (!broadcastStream || !isLive || !socket || !socket.connected) return;
+    const wasRelaying = relayStreaming;
+    relayStreaming = true;
+    currentTransport = '4G/5G Relay';
+    transportLabel.textContent = '📡 4G Relay';
+
+    if (!wasRelaying || forceFreshHeader || !unifiedRecorder || unifiedRecorder.state !== 'recording') {
+      // Restarting emits a brand-new WebM init header + immediate keyframe for instant playback!
+      restartUnifiedRecorder(false);
+    }
+    sendTelemetry();
+  }
+
+  function deactivateRelayStream() {
+    relayStreaming = false;
+    relayInitSent = false;
+    relayBytesSent = 0;
+    if (!isRecording) {
+      stopUnifiedRecorder(false);
+    }
   }
 
   async function saveRecordedFile(mimeType) {
@@ -394,18 +471,17 @@
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const filename = `AirLinkPro_${camId}_${stamp}.${ext}`;
 
-    // If running inside our native AirLink Pro Android App, save straight to Movies/AirLinkPro/ Gallery!
     if (window.AirLinkAndroid && typeof window.AirLinkAndroid.startSaveFile === 'function') {
       try {
         window.AirLinkAndroid.startSaveFile(filename, blob.type);
         const reader = new FileReader();
-        const chunkSize = 256 * 1024; // 256KB base64 slices to stay memory-safe on Android WebView
+        const chunkSize = 256 * 1024;
         let offset = 0;
 
         const writeNextSlice = () => {
           if (offset >= blob.size) {
             window.AirLinkAndroid.finishSaveFile(filename);
-            showSaveToast(`💾 Saved to Gallery: Movies/AirLinkPro/${filename}`);
+            showSaveToast(`💾 Saved: Movies/AirLinkPro/${filename}`);
             return;
           }
           const slice = blob.slice(offset, offset + chunkSize);
@@ -420,11 +496,10 @@
         writeNextSlice();
         return;
       } catch (e) {
-        console.warn('[Reporter] Android native save failed, using browser download:', e);
+        console.warn('[Reporter] Android save failed, fallback download:', e);
       }
     }
 
-    // Standard browser / iOS download fallback
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -434,61 +509,6 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     showSaveToast(`💾 Recording Saved: ${filename}`);
-  }
-
-  // ==========================================================
-  // 4G/5G HTTPS Relay Streamer (Zero-Fail on Mobile Data CGNAT)
-  // ==========================================================
-  function startRelayStream() {
-    if (relayActive || !broadcastStream || !isLive || !socket || !socket.connected) return;
-    if (typeof MediaRecorder === 'undefined') return;
-
-    const mimeType = window.AirLinkConfig.pickRecorderMimeType();
-    if (!mimeType) return;
-
-    const preset = window.AirLinkConfig.QUALITY_PRESETS[currentQuality] || window.AirLinkConfig.QUALITY_PRESETS['720p'];
-    const bitrate = Math.min(preset.maxBitrate, 1800000); // Smooth over 4G/5G
-
-    try {
-      relayRecorder = new MediaRecorder(broadcastStream, {
-        mimeType,
-        videoBitsPerSecond: bitrate,
-        audioBitsPerSecond: 64000
-      });
-      relayActive = true;
-      relayInitSent = false;
-      currentTransport = '4G/5G Relay';
-      transportLabel.textContent = '📡 4G Relay';
-
-      relayRecorder.ondataavailable = async (ev) => {
-        if (!ev.data || ev.data.size === 0 || !socket || !socket.connected || !isLive) return;
-        const buf = await ev.data.arrayBuffer();
-        const isInit = !relayInitSent;
-        relayInitSent = true;
-        socket.emit('relay-chunk', {
-          isInit,
-          mimeType,
-          data: buf
-        });
-      };
-
-      relayRecorder.start(280); // 280ms chunks for low-latency 4G/5G HTTPS streaming
-      sendTelemetry();
-    } catch (err) {
-      console.error('[Reporter] 4G/5G Relay start failed:', err);
-      relayActive = false;
-    }
-  }
-
-  function stopRelayStream() {
-    relayActive = false;
-    relayInitSent = false;
-    if (relayRecorder) {
-      try {
-        if (relayRecorder.state !== 'inactive') relayRecorder.stop();
-      } catch (_) {}
-      relayRecorder = null;
-    }
   }
 
   // Play incoming Studio IFB Talkback audio chunks over 4G/5G Relay
@@ -528,9 +548,9 @@
   async function handleViewerJoined({ viewerSocketId, viewerRole }) {
     if (!broadcastStream || !isLive) return;
 
-    // If reporter opted for Forced 4G/5G Relay, start HTTPS relay immediately too
     if (chkForceRelay.checked) {
-      startRelayStream();
+      activateRelayStream(true);
+      return;
     }
 
     if (viewerPeers.has(viewerSocketId)) {
@@ -566,17 +586,16 @@
       }
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        if (!relayActive) {
+    pc.oniceconnectionstatechange = () => {
+      const st = pc.iceConnectionState;
+      if (st === 'connected' || st === 'completed') {
+        if (!relayStreaming) {
           currentTransport = 'WebRTC';
           transportLabel.textContent = '⚡ WebRTC';
           sendTelemetry();
         }
-      } else if (pc.connectionState === 'failed') {
-        // Automatic 4G/5G HTTPS Relay fallback!
-        startRelayStream();
-        viewerPeers.delete(viewerSocketId);
+      } else if (st === 'failed' || st === 'disconnected') {
+        activateRelayStream(true);
       }
     };
 
@@ -591,8 +610,8 @@
         viewerRole
       });
     } catch (err) {
-      console.error('[Reporter] Offer creation failed:', err);
-      startRelayStream();
+      console.error('[Reporter] Offer failed, using Relay:', err);
+      activateRelayStream(true);
     }
   }
 
@@ -643,6 +662,7 @@
     } catch (_) {}
 
     camIdLabel.textContent = cameraId;
+    transportLabel.textContent = '⏳ Linking...';
 
     if (socket) socket.disconnect();
     socket = io({ transports: ['websocket', 'polling'], reconnection: true, reconnectionDelay: 1500 });
@@ -678,7 +698,7 @@
             startLocalRecording();
           }
           if (chkForceRelay.checked) {
-            startRelayStream();
+            activateRelayStream(true);
           }
           sendTelemetry();
         }
@@ -687,11 +707,17 @@
 
     socket.on('connect', registerNow);
 
+    socket.on('connect_error', (err) => {
+      transportLabel.textContent = '⚠️ Offline';
+      setupError.textContent = 'Server connecting... (' + err.message + ')';
+    });
+
     socket.on('disconnect', () => {
       closeAllViewerPeers();
-      stopRelayStream();
+      deactivateRelayStream();
       ifbBanner.classList.remove('active');
       updateTallyUI('OFFLINE');
+      transportLabel.textContent = '⟳ Reconnecting';
     });
 
     socket.on('viewer-joined', handleViewerJoined);
@@ -706,9 +732,9 @@
       }
     });
 
-    // Viewer requested 4G/5G HTTPS Relay fallback!
+    // Studio or vMix requested 4G/5G HTTPS Relay fallback -> send fresh init header + live video!
     socket.on('start-relay-stream', () => {
-      if (isLive) startRelayStream();
+      if (isLive) activateRelayStream(true);
     });
 
     socket.on('webrtc-answer', async ({ fromSocketId, sdp }) => {
@@ -716,7 +742,10 @@
       if (!pc) return;
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-      } catch (_) {}
+      } catch (e) {
+        console.warn('[Reporter] Answer error, switching to relay:', e.message);
+        activateRelayStream(true);
+      }
     });
 
     socket.on('webrtc-ice', async ({ fromSocketId, candidate }) => {
@@ -747,15 +776,20 @@
     });
   }
 
-  // UI Button Handlers
+  // UI Handlers
   openCamConnectBtn.addEventListener('click', async () => {
     setupError.textContent = '';
+    openCamConnectBtn.disabled = true;
+    openCamConnectBtn.textContent = 'Opening Camera...';
     try {
-      await tryLockLandscape();
+      tryLockLandscapeNonBlocking();
       await startCamera(currentQuality, facingMode);
       connectAndGoLive();
     } catch (err) {
-      setupError.textContent = 'Camera/Mic permission required! (' + err.message + ')';
+      setupError.textContent = 'Camera/Mic error: ' + err.message;
+    } finally {
+      openCamConnectBtn.disabled = false;
+      openCamConnectBtn.textContent = '📷 Open 16:9 Camera & Go Live';
     }
   });
 
@@ -763,11 +797,12 @@
     if (isLive) {
       isLive = false;
       closeAllViewerPeers();
-      stopRelayStream();
+      deactivateRelayStream();
       if (isRecording) stopLocalRecording();
       goLiveBtn.classList.remove('live');
       goLiveBtn.textContent = '● GO LIVE';
       updateTallyUI('OFFLINE');
+      transportLabel.textContent = '16:9';
       sendTelemetry();
     } else {
       if (!socket || !socket.connected) {
@@ -778,7 +813,7 @@
         goLiveBtn.textContent = '■ STOP LIVE';
         updateTallyUI('IDLE');
         if (chkAutoRecord.checked && !isRecording) startLocalRecording();
-        if (chkForceRelay.checked) startRelayStream();
+        if (chkForceRelay.checked) activateRelayStream(true);
         sendTelemetry();
       }
     }

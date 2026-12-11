@@ -1,6 +1,8 @@
 /**
- * AirLink Pro — vMix Clean Feed Receiver (Slots 1..6)
- * Dual-mode: Ultra-Low-Latency WebRTC + Automatic 4G/5G HTTPS Relay (MSE) Fallback
+ * AirLink Pro — vMix Clean Feed Receiver (Slots 1..6) — Fixed Dual-Mode v2.1
+ * Fixes:
+ *  - Only marks WebRTC connected when ICE actually connects AND live video frames arrive!
+ *  - Automatically switches to 4G/5G HTTPS Relay (MSE) after 3.5s if WebRTC ICE fails/stalls!
  * Developed by Ranju
  */
 
@@ -18,7 +20,6 @@
   const slateStatus = document.getElementById('slateStatus');
   const unmutePrompt = document.getElementById('unmutePrompt');
 
-  // Strict 16:9 Horizontal display without stretching
   cleanVideo.style.objectFit = 'contain';
   cleanVideo.style.background = '#000';
 
@@ -29,7 +30,7 @@
   let activeReporterId = null;
   let pc = null;
   let remoteStream = null;
-  let webrtcConnected = false;
+  let webrtcPlaying = false;
   let relayFallbackTimer = null;
   let msePlayer = null;
   let usingRelay = false;
@@ -52,12 +53,16 @@
     cleanVideo.classList.add('visible');
   }
 
-  function playCleanVideo() {
+  function playCleanVideo(isFromWebRtc) {
     cleanVideo.muted = false;
     cleanVideo
       .play()
       .then(() => {
         unmutePrompt.style.display = 'none';
+        if (isFromWebRtc && cleanVideo.videoWidth > 0) {
+          webrtcPlaying = true;
+          clearTimeout(relayFallbackTimer);
+        }
         showVideo();
       })
       .catch(() => {
@@ -84,7 +89,7 @@
       msePlayer = null;
     }
     remoteStream = null;
-    webrtcConnected = false;
+    webrtcPlaying = false;
     usingRelay = false;
     cleanVideo.srcObject = null;
     cleanVideo.removeAttribute('src');
@@ -92,8 +97,16 @@
   }
 
   function activateRelayFallback(reporterSocketId) {
-    if (webrtcConnected || activeReporterId !== reporterSocketId) return;
+    if (webrtcPlaying || activeReporterId !== reporterSocketId) return;
     usingRelay = true;
+    // Close stalled WebRTC peer so it cannot interfere with MSE playback
+    if (pc) {
+      try {
+        pc.close();
+      } catch (_) {}
+      pc = null;
+    }
+    showStandby(`vMix SLOT ${slotNumber} • 4G/5G RELAY CONNECTING...`, true);
     socket.emit('request-relay', { reporterSocketId });
   }
 
@@ -114,10 +127,15 @@
       } else {
         remoteStream.addTrack(event.track);
       }
-      webrtcConnected = true;
-      clearTimeout(relayFallbackTimer);
       cleanVideo.srcObject = remoteStream;
-      playCleanVideo();
+      cleanVideo.onloadeddata = () => {
+        if (!usingRelay && cleanVideo.videoWidth > 0) {
+          webrtcPlaying = true;
+          clearTimeout(relayFallbackTimer);
+          playCleanVideo(true);
+        }
+      };
+      cleanVideo.play().catch(() => {});
     };
 
     pc.onicecandidate = (event) => {
@@ -129,24 +147,21 @@
       }
     };
 
-    pc.onconnectionstatechange = () => {
+    pc.oniceconnectionstatechange = () => {
       if (!pc) return;
-      if (pc.connectionState === 'connected') {
-        webrtcConnected = true;
-        clearTimeout(relayFallbackTimer);
-      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
         if (!usingRelay && activeReporterId === reporterSocketId) {
           activateRelayFallback(reporterSocketId);
         }
       }
     };
 
-    // If 4G/5G CGNAT prevents direct WebRTC within 4.5s, seamlessly switch to 4G/5G HTTPS Relay!
+    // If no real WebRTC video frame arrives within 3.5s, automatically switch to 4G/5G HTTPS Relay!
     relayFallbackTimer = setTimeout(() => {
-      if (!webrtcConnected && activeReporterId === reporterSocketId) {
+      if (!webrtcPlaying && activeReporterId === reporterSocketId) {
         activateRelayFallback(reporterSocketId);
       }
-    }, 4500);
+    }, 3500);
 
     socket.emit('viewer-join', {
       reporterSocketId,
@@ -185,21 +200,27 @@
 
   // 4G/5G HTTPS Relay MSE playback
   socket.on('relay-init', ({ reporterSocketId, mimeType, data }) => {
-    if (reporterSocketId !== activeReporterId || webrtcConnected) return;
+    if (reporterSocketId !== activeReporterId || webrtcPlaying) return;
     usingRelay = true;
     clearTimeout(relayFallbackTimer);
+    if (pc) {
+      try {
+        pc.close();
+      } catch (_) {}
+      pc = null;
+    }
     if (msePlayer) msePlayer.destroy();
-    msePlayer = new window.AirLinkConfig.MseRelayPlayer(cleanVideo, () => playCleanVideo());
+    msePlayer = new window.AirLinkConfig.MseRelayPlayer(cleanVideo, () => playCleanVideo(false));
     msePlayer.init(mimeType, data);
   });
 
   socket.on('relay-chunk', ({ reporterSocketId, data }) => {
-    if (reporterSocketId !== activeReporterId || webrtcConnected) return;
+    if (reporterSocketId !== activeReporterId || webrtcPlaying) return;
     if (msePlayer) msePlayer.append(data);
   });
 
   socket.on('webrtc-offer', async ({ fromSocketId, sdp }) => {
-    if (!pc || fromSocketId !== activeReporterId) return;
+    if (!pc || fromSocketId !== activeReporterId || usingRelay) return;
     try {
       await pc.setRemoteDescription(new RTCSessionDescription(sdp));
       const answer = await pc.createAnswer();
@@ -209,12 +230,13 @@
         sdp: pc.localDescription
       });
     } catch (err) {
-      console.error('[vMix] Offer error:', err);
+      console.error('[vMix] Offer error, switching to Relay:', err);
+      activateRelayFallback(fromSocketId);
     }
   });
 
   socket.on('webrtc-ice', async ({ fromSocketId, candidate }) => {
-    if (!pc || fromSocketId !== activeReporterId || !candidate) return;
+    if (!pc || fromSocketId !== activeReporterId || !candidate || usingRelay) return;
     try {
       await pc.addIceCandidate(new RTCIceCandidate(candidate));
     } catch (_) {}

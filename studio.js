@@ -453,7 +453,7 @@
       ifbActive: false,
       monitorAudio: false,
       stream: new MediaStream(),
-      webrtcConnected: false,
+      webrtcPlaying: false,
       usingRelay: false,
       msePlayer: null,
       fallbackTimer: null,
@@ -461,16 +461,7 @@
     };
     peerMap.set(repId, entry);
 
-    if (studioMicStream && studioMicStream.getAudioTracks()[0]) {
-      const cloned = studioMicStream.getAudioTracks()[0].clone();
-      cloned.enabled = talkAllActive;
-      entry.ifbTrack = cloned;
-      entry.ifbSender = pc.addTrack(cloned, new MediaStream([cloned]));
-    } else {
-      const tx = pc.addTransceiver('audio', { direction: 'sendrecv' });
-      entry.ifbSender = tx.sender;
-    }
-
+    // IMPORTANT: Do NOT addTransceiver before setRemoteDescription(offer) in Unified Plan!
     pc.ontrack = (event) => {
       if (entry.usingRelay) return;
       if (event.streams && event.streams[0]) {
@@ -478,8 +469,6 @@
       } else {
         entry.stream.addTrack(event.track);
       }
-      entry.webrtcConnected = true;
-      clearTimeout(entry.fallbackTimer);
       attachStreamToMonitor(repId, entry);
     };
 
@@ -492,23 +481,20 @@
       }
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        entry.webrtcConnected = true;
-        clearTimeout(entry.fallbackTimer);
-      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        if (!entry.usingRelay) {
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+        if (!entry.usingRelay && !entry.webrtcPlaying) {
           requestRelayForReporter(repId, entry);
         }
       }
     };
 
-    // Automatic 4G/5G HTTPS Relay fallback after 4.5s if WebRTC ICE fails
+    // If no real WebRTC video frame arrives within 3.5s, seamlessly switch to 4G/5G HTTPS Relay!
     entry.fallbackTimer = setTimeout(() => {
-      if (!entry.webrtcConnected && peerMap.has(repId)) {
+      if (!entry.webrtcPlaying && peerMap.has(repId)) {
         requestRelayForReporter(repId, entry);
       }
-    }, 4500);
+    }, 3500);
 
     socket.emit('viewer-join', {
       reporterSocketId: repId,
@@ -517,9 +503,13 @@
   }
 
   function requestRelayForReporter(repId, entry) {
-    if (entry.usingRelay) return;
+    if (entry.usingRelay || entry.webrtcPlaying) return;
     entry.usingRelay = true;
-    showMonitorStandby(entry.monitorIndex, 'SWITCHING TO 4G/5G RELAY...');
+    // Close stalled WebRTC peer so it cannot interfere with MSE playback
+    try {
+      entry.pc.close();
+    } catch (_) {}
+    showMonitorStandby(entry.monitorIndex, '4G/5G RELAY CONNECTING...');
     socket.emit('request-relay', { reporterSocketId: repId });
   }
 
@@ -548,11 +538,16 @@
     if (videoEl && videoEl.srcObject !== entry.stream) {
       videoEl.srcObject = entry.stream;
       videoEl.muted = !entry.monitorAudio;
-      videoEl
-        .play()
-        .then(() => hideMonitorStandby(m))
-        .catch(() => {});
-      videoEl.onplaying = () => hideMonitorStandby(m);
+      const onRealFrame = () => {
+        if (!entry.usingRelay && videoEl.videoWidth > 0) {
+          entry.webrtcPlaying = true;
+          clearTimeout(entry.fallbackTimer);
+          hideMonitorStandby(m);
+        }
+      };
+      videoEl.onloadeddata = onRealFrame;
+      videoEl.onplaying = onRealFrame;
+      videoEl.play().catch(() => {});
     }
     const vuBar = document.getElementById(`mon-vu-${m}`);
     if (vuBar && entry.stream.getAudioTracks().length > 0 && !entry.vuRaf) {
@@ -799,12 +794,15 @@
     // 4G/5G HTTPS Relay MSE playback for Studio Multiviewer
     socket.on('relay-init', ({ reporterSocketId, mimeType, data }) => {
       const entry = peerMap.get(reporterSocketId);
-      if (!entry || entry.webrtcConnected) return;
+      if (!entry || entry.webrtcPlaying) return;
       const m = entry.monitorIndex;
       const videoEl = document.getElementById(`mon-video-${m}`);
       if (!videoEl) return;
       entry.usingRelay = true;
       clearTimeout(entry.fallbackTimer);
+      try {
+        entry.pc.close();
+      } catch (_) {}
       if (entry.msePlayer) entry.msePlayer.destroy();
       entry.msePlayer = new window.AirLinkConfig.MseRelayPlayer(videoEl, () => {
         videoEl.muted = !entry.monitorAudio;
@@ -812,21 +810,36 @@
           .play()
           .then(() => hideMonitorStandby(m))
           .catch(() => {});
+        videoEl.onplaying = () => hideMonitorStandby(m);
       });
       entry.msePlayer.init(mimeType, data);
     });
 
     socket.on('relay-chunk', ({ reporterSocketId, data }) => {
       const entry = peerMap.get(reporterSocketId);
-      if (!entry || entry.webrtcConnected || !entry.msePlayer) return;
+      if (!entry || entry.webrtcPlaying || !entry.msePlayer) return;
       entry.msePlayer.append(data);
     });
 
     socket.on('webrtc-offer', async ({ fromSocketId, sdp }) => {
       const entry = peerMap.get(fromSocketId);
-      if (!entry) return;
+      if (!entry || entry.usingRelay) return;
       try {
         await entry.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        // Attach Studio IFB Audio AFTER setRemoteDescription so Unified Plan m-lines match cleanly!
+        const audioTx = entry.pc
+          .getTransceivers()
+          .find((t) => t.receiver && t.receiver.track && t.receiver.track.kind === 'audio');
+        if (audioTx) {
+          audioTx.direction = 'sendrecv';
+          entry.ifbSender = audioTx.sender;
+          if (studioMicStream && studioMicStream.getAudioTracks()[0]) {
+            const cloned = studioMicStream.getAudioTracks()[0].clone();
+            cloned.enabled = talkAllActive || entry.ifbActive;
+            entry.ifbTrack = cloned;
+            await audioTx.sender.replaceTrack(cloned);
+          }
+        }
         const answer = await entry.pc.createAnswer();
         await entry.pc.setLocalDescription(answer);
         socket.emit('webrtc-answer', {
@@ -834,13 +847,14 @@
           sdp: entry.pc.localDescription
         });
       } catch (err) {
-        console.error('[Studio] Offer error:', err);
+        console.error('[Studio] Offer error, switching to relay:', err);
+        requestRelayForReporter(fromSocketId, entry);
       }
     });
 
     socket.on('webrtc-ice', async ({ fromSocketId, candidate }) => {
       const entry = peerMap.get(fromSocketId);
-      if (!entry || !candidate) return;
+      if (!entry || !candidate || entry.usingRelay) return;
       try {
         await entry.pc.addIceCandidate(new RTCIceCandidate(candidate));
       } catch (_) {}

@@ -31,7 +31,10 @@ window.AirLinkConfig = (function () {
 
   function createPeerConnection(iceServers) {
     return new RTCPeerConnection({
-      iceServers: iceServers || [{ urls: 'stun:stun.l.google.com:19302' }],
+      iceServers: iceServers || [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ],
       iceCandidatePoolSize: 6,
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require'
@@ -40,9 +43,9 @@ window.AirLinkConfig = (function () {
 
   // Strict 16:9 Horizontal Landscape Broadcast Presets
   const QUALITY_PRESETS = {
-    '480p': { width: 854, height: 480, frameRate: 25, maxBitrate: 1100000 },
-    '720p': { width: 1280, height: 720, frameRate: 30, maxBitrate: 2200000 },
-    '1080p': { width: 1920, height: 1080, frameRate: 30, maxBitrate: 4200000 }
+    '480p': { width: 854, height: 480, frameRate: 25, maxBitrate: 1000000 },
+    '720p': { width: 1280, height: 720, frameRate: 30, maxBitrate: 2000000 },
+    '1080p': { width: 1920, height: 1080, frameRate: 30, maxBitrate: 3800000 }
   };
 
   async function applyVideoBitrate(pc, qualityKey) {
@@ -60,13 +63,14 @@ window.AirLinkConfig = (function () {
     } catch (_) {}
   }
 
+  // Always pick explicit codecs so desktop Chrome / vMix MSE can decode 100% reliably!
   function pickRecorderMimeType() {
     const candidates = [
       'video/webm;codecs=vp8,opus',
-      'video/webm;codecs=vp9,opus',
       'video/webm;codecs=h264,opus',
-      'video/webm',
-      'video/mp4'
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8',
+      'video/webm'
     ];
     for (const mime of candidates) {
       if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
@@ -77,8 +81,8 @@ window.AirLinkConfig = (function () {
   }
 
   /**
-   * Low-latency MediaSource (MSE) Player for 4G/5G HTTPS Relay Fallback
-   * Works cleanly inside Chrome, Edge, and vMix Web Browser Input.
+   * Rock-Solid Low-Latency MediaSource (MSE) Player for 4G/5G & Wi-Fi HTTPS Relay
+   * Guarantees Init Header is appended strictly FIRST before any live chunks.
    */
   class MseRelayPlayer {
     constructor(videoEl, onReady) {
@@ -86,6 +90,8 @@ window.AirLinkConfig = (function () {
       this.onReady = onReady;
       this.mediaSource = null;
       this.sourceBuffer = null;
+      this.initData = null;
+      this.initAppended = false;
       this.queue = [];
       this.objectUrl = null;
       this.mimeType = null;
@@ -96,11 +102,24 @@ window.AirLinkConfig = (function () {
     init(mimeType, initData) {
       this.destroy();
       this.destroyed = false;
-      this.mimeType = mimeType || 'video/webm;codecs=vp8,opus';
+
+      // Ensure explicit codec string for Chrome/vMix MSE compatibility
+      let normalizedMime = mimeType || 'video/webm;codecs=vp8,opus';
+      if (normalizedMime === 'video/webm') {
+        normalizedMime = 'video/webm;codecs=vp8,opus';
+      }
+      this.mimeType = normalizedMime;
+      this.initData = initData ? (initData instanceof Uint8Array ? initData : new Uint8Array(initData)) : null;
+      this.initAppended = false;
+      this.queue = [];
 
       if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported(this.mimeType)) {
-        console.warn('[MSE] Unsupported mimeType:', this.mimeType);
-        return false;
+        if (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('video/webm;codecs=vp8,opus')) {
+          this.mimeType = 'video/webm;codecs=vp8,opus';
+        } else {
+          console.warn('[MSE] Unsupported mimeType:', this.mimeType);
+          return false;
+        }
       }
 
       this.mediaSource = new MediaSource();
@@ -114,7 +133,7 @@ window.AirLinkConfig = (function () {
           this.sourceBuffer = this.mediaSource.addSourceBuffer(this.mimeType);
           this.sourceBuffer.mode = 'sequence';
           this.sourceBuffer.addEventListener('updateend', () => this._flush());
-          if (initData) this.append(initData);
+          this._flush();
         } catch (err) {
           console.error('[MSE] addSourceBuffer failed:', err);
         }
@@ -123,23 +142,37 @@ window.AirLinkConfig = (function () {
     }
 
     append(data) {
-      if (this.destroyed) return;
+      if (this.destroyed || !data) return;
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
       this.queue.push(bytes);
-      // Drop stale queued chunks if queue grows too large
-      if (this.queue.length > 15) {
-        this.queue = this.queue.slice(-6);
+      if (this.queue.length > 20) {
+        this.queue = this.queue.slice(-8);
       }
       this._flush();
     }
 
     _flush() {
-      if (this.destroyed || !this.sourceBuffer || this.sourceBuffer.updating || this.queue.length === 0) return;
+      if (this.destroyed || !this.sourceBuffer || this.sourceBuffer.updating) return;
+
+      // Step 1: Strictly append WebM EBML init header FIRST!
+      if (!this.initAppended && this.initData) {
+        this.initAppended = true;
+        try {
+          this.sourceBuffer.appendBuffer(this.initData);
+          this.initData = null;
+        } catch (err) {
+          console.warn('[MSE] init header append failed:', err.message);
+        }
+        return;
+      }
+
+      if (this.queue.length === 0) return;
+
       try {
         const chunk = this.queue.shift();
         this.sourceBuffer.appendBuffer(chunk);
 
-        // Trim old buffer & chase live edge so 4G/5G relay stays ~0.8-1.2s low latency!
+        // Keep latency tight (~0.7s - 1.2s) and prevent buffer overflow
         if (this.videoEl.buffered && this.videoEl.buffered.length > 0) {
           const end = this.videoEl.buffered.end(this.videoEl.buffered.length - 1);
           const start = this.videoEl.buffered.start(0);
@@ -150,20 +183,22 @@ window.AirLinkConfig = (function () {
           if (end - this.videoEl.currentTime > 1.8) {
             this.videoEl.currentTime = Math.max(0, end - 0.35);
           }
-          if (end - start > 25 && !this.sourceBuffer.updating) {
+          if (end - start > 20 && !this.sourceBuffer.updating) {
             try {
-              this.sourceBuffer.remove(start, end - 10);
+              this.sourceBuffer.remove(start, end - 8);
             } catch (_) {}
           }
         }
       } catch (err) {
-        console.debug('[MSE] append error:', err.message);
+        console.debug('[MSE] chunk append skipped:', err.message);
       }
     }
 
     destroy() {
       this.destroyed = true;
       this.queue = [];
+      this.initData = null;
+      this.initAppended = false;
       this.hasStarted = false;
       if (this.objectUrl) {
         try {
