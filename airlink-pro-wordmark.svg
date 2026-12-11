@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 200" width="760" height="200">
+  <defs>
+    <linearGradient id="wBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D1426"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </linearGradient>
+    <linearGradient id="wCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="100%" stop-color="#007CF0"/>
+    </linearGradient>
+    <linearGradient id="wRed" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF3B5C"/>
+      <stop offset="100%" stop-color="#C8102E"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="760" height="200" rx="28" fill="url(#wBg)" stroke="#1C2947" stroke-width="3"/>
+
+  <!-- Emblem -->
+  <g transform="translate(26, 26) scale(0.29)">
+    <rect x="16" y="16" width="480" height="480" rx="108" fill="#0B1120" stroke="#1E2B4A" stroke-width="10"/>
+    <path d="M 118 164 A 168 168 0 0 1 394 164" fill="none" stroke="url(#wCyan)" stroke-width="16" stroke-linecap="round" opacity="0.45"/>
+    <path d="M 156 196 A 120 120 0 0 1 356 196" fill="none" stroke="url(#wCyan)" stroke-width="18" stroke-linecap="round"/>
+    <path d="M 256 154 L 372 384 L 316 384 L 256 262 L 196 384 L 140 384 Z" fill="url(#wCyan)"/>
+    <circle cx="256" cy="296" r="56" fill="#0B1120" stroke="#00E5FF" stroke-width="12"/>
+    <circle cx="256" cy="296" r="20" fill="url(#wRed)"/>
+    <circle cx="256" cy="112" r="16" fill="url(#wRed)"/>
+  </g>
+
+  <!-- Title -->
+  <text x="200" y="102" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="62" font-weight="800" fill="#F8FAFC" letter-spacing="1.5">AirLink</text>
+  <rect x="448" y="54" width="104" height="54" rx="14" fill="url(#wRed)"/>
+  <text x="500" y="92" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="32" font-weight="900" fill="#FFFFFF" letter-spacing="2">PRO</text>
+
+  <!-- Subtitle & Credit -->
+  <text x="202" y="142" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#00E5FF" letter-spacing="2.2">LIVE BROADCAST RECEIVER &amp; MOBILE UPLINK</text>
+  <text x="202" y="170" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="15" font-weight="600" fill="#94A3B8" letter-spacing="1">Developed by Ranju</text>
+</svg>

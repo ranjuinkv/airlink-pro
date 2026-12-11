@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070A12" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AirLink Pro" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/assets/airlink-pro-logo.svg" />
+  <title>AirLink Pro — 16:9 Live Broadcast Camera</title>
+  <link rel="stylesheet" href="/css/reporter.css" />
+</head>
+<body>
+
+  <!-- Fullscreen 16:9 Horizontal Live Camera Preview -->
+  <video id="cameraPreview" autoplay playsinline muted></video>
+  <!-- Hidden audio element for Studio IFB Talkback -->
+  <audio id="ifbAudio" autoplay playsinline></audio>
+
+  <!-- Fullscreen Tally Glow Border -->
+  <div id="tallyFrame"></div>
+
+  <!-- Rotate Phone Prompt (enforces 16:9 Horizontal Broadcast Mode) -->
+  <div id="rotateOverlay">
+    <div class="rotate-icon">📱</div>
+    <h2 style="font-size: 20px; color: var(--cyan);">Rotate Phone Horizontally</h2>
+    <p style="font-size: 13px; color: #cbd5e1; max-width: 320px; line-height: 1.5;">
+      <strong>AirLink Pro</strong> uses <strong>16:9 Horizontal Broadcast Mode</strong> for vMix.
+      Please turn your phone sideways (Landscape) for clean TV visuals!
+    </p>
+    <div style="font-size: 12px; color: #94a3b8;">ഫോൺ വിലങ്ങനെ (Horizontal) പിടിക്കുക</div>
+    <button class="cam-btn" id="dismissRotateBtn" style="margin-top: 8px;">Continue in Forced 16:9 Crop</button>
+  </div>
+
+  <!-- Top HUD -->
+  <div class="hud-top">
+    <div class="hud-group">
+      <div class="hud-pill">
+        <img src="/assets/airlink-pro-logo.svg" alt="AirLink Pro" />
+        <div>
+          <div style="font-size: 12px; line-height: 1.1;">AirLink Pro</div>
+          <div id="camIdLabel" style="font-size: 11px; color: var(--cyan);">CAM-1</div>
+        </div>
+      </div>
+      <div class="rec-badge" id="recBadge">
+        <span class="rec-dot"></span>
+        <span id="recTimer">REC 00:00</span>
+      </div>
+    </div>
+
+    <div class="tally-banner OFFLINE" id="tallyBanner">● STANDBY</div>
+
+    <div class="hud-pill" id="statsPill">
+      <span id="transportLabel" style="color: var(--cyan);">16:9</span>
+      <span id="qualityLabel">720p</span>
+      <span id="batteryLabel"></span>
+    </div>
+  </div>
+
+  <!-- Incoming Studio Talkback (IFB) Banner -->
+  <div id="ifbBanner">🎙️ STUDIO TALKING (IFB)</div>
+  <div class="save-toast" id="saveToast">💾 Recording Saved!</div>
+
+  <!-- Bottom Camera Controls -->
+  <div class="hud-bottom">
+    <div class="controls-bar">
+      <button class="go-live-btn" id="goLiveBtn">● GO LIVE</button>
+      <button class="cam-btn" id="recToggleBtn" title="Record live video locally">⏺️ REC</button>
+      <button class="cam-btn" id="flipBtn">🔄 Flip</button>
+      <button class="cam-btn" id="torchBtn">🔦 Flash</button>
+      <button class="cam-btn" id="muteBtn">🎤 Mic</button>
+      <select class="cam-btn" id="qualitySelect" style="padding: 7px 9px;">
+        <option value="480p">480p (4G)</option>
+        <option value="720p" selected>720p HD</option>
+        <option value="1080p">1080p FHD</option>
+      </select>
+      <button class="cam-btn" id="settingsBtn">⚙️</button>
+    </div>
+    <div class="credit-strip">
+      AirLink Pro • 16:9 Horizontal Broadcast • <strong style="color: var(--cyan);">Developed by Ranju</strong>
+    </div>
+  </div>
+
+  <!-- Reporter Quick Connect Modal -->
+  <div id="setupModal">
+    <div class="setup-card">
+      <div class="setup-header">
+        <img src="/assets/airlink-pro-logo.svg" alt="AirLink Pro" />
+        <div>
+          <h2 style="font-size: 20px;">AirLink <span style="background:#ff2a4b;padding:2px 7px;border-radius:6px;font-size:11px;">PRO</span></h2>
+          <div style="font-size: 11px; color: var(--muted);">16:9 Horizontal Uplink • 4G/5G Ready • Developed by Ranju</div>
+        </div>
+      </div>
+
+      <div class="fields-grid">
+        <div class="field">
+          <label>Camera ID (e.g. CAM-1)</label>
+          <input type="text" id="inputCameraId" value="CAM-1" maxlength="24" />
+        </div>
+        <div class="field">
+          <label>Reporter Name</label>
+          <input type="text" id="inputReporterName" value="Field Reporter 1" maxlength="40" />
+        </div>
+        <div class="field">
+          <label>Location / Unit</label>
+          <input type="text" id="inputLocation" value="Kozhikode Outdoor" maxlength="40" />
+        </div>
+        <div class="field">
+          <label>Studio PIN (Default: 1234)</label>
+          <input type="password" id="inputPin" value="1234" />
+        </div>
+      </div>
+
+      <label class="toggle-row">
+        <span>⏺️ <strong>Auto-Record Video on Phone</strong> while Live</span>
+        <input type="checkbox" id="chkAutoRecord" checked style="width:18px; height:18px;" />
+      </label>
+
+      <label class="toggle-row">
+        <span>📡 <strong>Force 4G/5G HTTPS Relay Mode</strong> (Use on Mobile Data)</span>
+        <input type="checkbox" id="chkForceRelay" style="width:18px; height:18px;" />
+      </label>
+
+      <div class="err-text" id="setupError"></div>
+
+      <button class="start-btn" id="openCamConnectBtn">📷 Open 16:9 Camera &amp; Go Live</button>
+      <div style="text-align:center; font-size: 11px; color: #64748b;">
+        Developed by <strong style="color: #00e5ff;">Ranju</strong>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/webrtc-config.js"></script>
+  <script src="/js/reporter.js"></script>
+</body>
+</html>

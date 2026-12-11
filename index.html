@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AirLink Pro — Studio Receiver Dashboard</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/airlink-pro-logo.svg" />
+  <link rel="stylesheet" href="/css/studio.css" />
+</head>
+<body>
+
+  <!-- Top Broadcast Control Header -->
+  <header class="topbar">
+    <div class="brand">
+      <img src="/assets/airlink-pro-logo.svg" alt="AirLink Pro Logo" />
+      <div>
+        <div class="brand-title">
+          AirLink <span class="pro-badge">PRO</span>
+        </div>
+        <div class="brand-sub">
+          <span id="channelNameLabel">Kozhikode Vision</span> • <strong>Developed by Ranju</strong>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="stat-pill">
+        <span class="dot" id="serverDot"></span>
+        <span id="serverStatusText">Connecting...</span>
+      </div>
+      <div class="stat-pill">
+        <span>Reporters:</span>
+        <strong id="reporterCount" style="color: var(--cyan)">0</strong>
+      </div>
+      <div class="stat-pill">
+        <span>vMix Active:</span>
+        <strong id="vmixCount" style="color: var(--green)">0 / 6</strong>
+      </div>
+      <div class="clock-box" id="studioClock">00:00:00</div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="ifb-strip">
+        <select id="studioMicSelect" title="Studio Talkback Microphone">
+          <option value="">Enable Studio Mic...</option>
+        </select>
+        <div class="mic-meter" title="Studio Mic Level">
+          <div class="mic-meter-fill" id="studioMicMeter"></div>
+        </div>
+        <button class="btn btn-cyan" id="talkAllBtn" title="Talk to all online reporters (IFB)">
+          🎙️ TALK ALL
+        </button>
+      </div>
+      <button class="btn" id="openVmixGuideBtn">🎬 vMix 6-Slot URLs</button>
+      <a class="btn btn-cyan" id="downloadApkBtn" href="/download/AirLink-Pro.apk" download>📲 Download Android App (APK)</a>
+      <a class="btn" href="/reporter" target="_blank">📱 Web Reporter</a>
+    </div>
+  </header>
+
+  <!-- Main Studio Workspace -->
+  <main class="workspace">
+
+    <!-- 6-Slot vMix Output Rack -->
+    <section>
+      <div class="section-header">
+        <div class="section-title">
+          <span class="accent">■</span> vMix Clean Feed Router (6 Slots)
+        </div>
+        <div style="font-size: 12px; color: var(--text-secondary);">
+          Add Slot URLs in vMix → <strong>Add Input → Web Browser</strong> (1920×1080)
+        </div>
+      </div>
+      <div class="slots-grid" id="slotsGrid"></div>
+    </section>
+
+    <!-- 12-Reporter Multiviewer Wall -->
+    <section>
+      <div class="section-header">
+        <div class="section-title">
+          <span class="accent">■</span> 12-Reporter Live Multiviewer &amp; IFB Control
+        </div>
+        <div style="font-size: 12px; color: var(--text-secondary);">
+          12 Dedicated Preview Monitors • WebRTC + 4G/5G Relay Auto-Fallback
+        </div>
+      </div>
+      <div class="reporters-grid" id="reportersGrid"></div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="studio-footer">
+    <div>
+      <strong>AirLink Pro</strong> Broadcast Receiver System • 6-Slot vMix Integration + IFB Talkback + ON AIR Tally
+    </div>
+    <div class="dev-credit">Developed by Ranju</div>
+  </footer>
+
+  <!-- Studio PIN Login Modal -->
+  <div class="modal-backdrop" id="pinModal">
+    <div class="modal-card">
+      <div class="modal-brand">
+        <img src="/assets/airlink-pro-logo.svg" alt="AirLink Pro" />
+        <h2 style="font-size: 22px;">AirLink <span class="pro-badge">PRO</span></h2>
+        <div style="font-size: 13px; color: var(--text-secondary);">
+          Studio Receiver Control Room Login
+        </div>
+      </div>
+      <div>
+        <label for="studioPinInput" style="font-size: 12px; color: var(--text-secondary); display:block; margin-bottom:6px;">
+          Studio Access PIN (Default: 1234)
+        </label>
+        <input type="password" id="studioPinInput" class="input-field" placeholder="Enter Studio PIN" value="1234" />
+        <div class="error-msg" id="pinError"></div>
+      </div>
+      <button class="btn btn-cyan" id="pinLoginBtn" style="justify-content:center; padding: 12px; font-size: 14px;">
+        Connect to Studio Control Room
+      </button>
+      <div style="text-align:center; font-size: 12px; color: var(--text-muted);">
+        Developed by <strong style="color: var(--cyan);">Ranju</strong>
+      </div>
+    </div>
+  </div>
+
+  <!-- vMix 6-Slot Setup Guide Modal -->
+  <div class="modal-backdrop hidden" id="vmixModal">
+    <div class="modal-card wide">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size: 18px;">🎬 vMix 6-Slot Clean Feed URLs</h3>
+        <button class="btn btn-sm" id="closeVmixModalBtn">✕ Close</button>
+      </div>
+      <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.5;">
+        In <strong>vMix</strong>, click <strong>Add Input → Web Browser</strong>, paste each Slot URL below, set Width = <strong>1920</strong>, Height = <strong>1080</strong>, and enable Audio. Once added, route any reporter into any slot directly from this dashboard!
+      </p>
+      <div class="vmix-url-list" id="vmixUrlList"></div>
+      <div style="font-size: 12px; color: var(--text-muted); text-align:right;">
+        AirLink Pro • Developed by Ranju
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/webrtc-config.js"></script>
+  <script src="/js/studio.js"></script>
+</body>
+</html>

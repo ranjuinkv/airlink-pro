@@ -1,0 +1,18 @@
+{
+  "name": "AirLink Pro — Live Broadcast Camera",
+  "short_name": "AirLink Pro",
+  "description": "Mobile Live Broadcast Uplink & Studio Receiver — Developed by Ranju",
+  "start_url": "/reporter",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070A12",
+  "theme_color": "#0B0F1A",
+  "icons": [
+    {
+      "src": "/assets/airlink-pro-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

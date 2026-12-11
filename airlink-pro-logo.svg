@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D1426"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="100%" stop-color="#007CF0"/>
+    </linearGradient>
+    <linearGradient id="redGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF3B5C"/>
+      <stop offset="100%" stop-color="#C8102E"/>
+    </linearGradient>
+    <filter id="glowCyan" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="glowRed" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="10" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Rounded App Icon Background -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bgGrad)" stroke="#1E2B4A" stroke-width="6"/>
+
+  <!-- Subtle Outer Signal Arcs -->
+  <path d="M 118 164 A 168 168 0 0 1 394 164" fill="none" stroke="url(#cyanGrad)" stroke-width="14" stroke-linecap="round" opacity="0.45"/>
+  <path d="M 156 196 A 120 120 0 0 1 356 196" fill="none" stroke="url(#cyanGrad)" stroke-width="16" stroke-linecap="round" filter="url(#glowCyan)"/>
+
+  <!-- Stylized 'A' Broadcast Tower / Camera Frame -->
+  <path d="M 256 154 L 372 384 L 316 384 L 256 262 L 196 384 L 140 384 Z" fill="url(#cyanGrad)" filter="url(#glowCyan)"/>
+
+  <!-- Camera Lens Ring in Center -->
+  <circle cx="256" cy="296" r="56" fill="#0B1120" stroke="#00E5FF" stroke-width="10"/>
+  <circle cx="256" cy="296" r="32" fill="#13203B"/>
+
+  <!-- Live Red Tally Core -->
+  <circle cx="256" cy="296" r="18" fill="url(#redGrad)" filter="url(#glowRed)"/>
+  <circle cx="250" cy="290" r="5" fill="#FFFFFF" opacity="0.8"/>
+
+  <!-- Top Live Pulse Dot -->
+  <circle cx="256" cy="112" r="14" fill="url(#redGrad)" filter="url(#glowRed)"/>
+</svg>

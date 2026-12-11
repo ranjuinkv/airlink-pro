@@ -1,0 +1,909 @@
+/**
+ * AirLink Pro — Studio Receiver Dashboard Controller
+ * 12-Reporter Multiviewer Wall (with Looping Animated Logo Standby)
+ * + 6-Slot vMix Routing + Dual-Mode WebRTC & 4G/5G HTTPS Relay + Talkback (IFB) + Tally + Remote Control
+ * Developed by Ranju
+ */
+
+(async function () {
+  const config = await window.AirLinkConfig.load();
+  const MAX_SLOTS = config.maxSlots || 6;
+  const TOTAL_MONITORS = 12;
+
+  // DOM References
+  const channelNameLabel = document.getElementById('channelNameLabel');
+  const serverDot = document.getElementById('serverDot');
+  const serverStatusText = document.getElementById('serverStatusText');
+  const reporterCount = document.getElementById('reporterCount');
+  const vmixCount = document.getElementById('vmixCount');
+  const studioClock = document.getElementById('studioClock');
+  const slotsGrid = document.getElementById('slotsGrid');
+  const reportersGrid = document.getElementById('reportersGrid');
+  const studioMicSelect = document.getElementById('studioMicSelect');
+  const studioMicMeter = document.getElementById('studioMicMeter');
+  const talkAllBtn = document.getElementById('talkAllBtn');
+
+  const pinModal = document.getElementById('pinModal');
+  const studioPinInput = document.getElementById('studioPinInput');
+  const pinLoginBtn = document.getElementById('pinLoginBtn');
+  const pinError = document.getElementById('pinError');
+
+  const vmixModal = document.getElementById('vmixModal');
+  const openVmixGuideBtn = document.getElementById('openVmixGuideBtn');
+  const closeVmixModalBtn = document.getElementById('closeVmixModalBtn');
+  const vmixUrlList = document.getElementById('vmixUrlList');
+  const toastEl = document.getElementById('toast');
+
+  channelNameLabel.textContent = config.channelName || 'Kozhikode Vision';
+
+  // Live Clock
+  setInterval(() => {
+    const now = new Date();
+    studioClock.textContent = now.toTimeString().slice(0, 8);
+  }, 500);
+
+  let toastTimer;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+  }
+
+  // State
+  let socket = null;
+  let studioAuthenticated = false;
+  let currentReporters = [];
+  let currentSlots = [];
+  let studioMicStream = null;
+  let talkAllActive = false;
+  let ifbRelayRecorder = null;
+  let audioCtx = null;
+
+  // Fixed 12-monitor mapping: monitorIndex (1..12) -> reporterSocketId | null
+  const monitorAssignments = Array(TOTAL_MONITORS + 1).fill(null);
+
+  // Per-reporter active WebRTC/Relay state: repSocketId -> { monitorIndex, pc, ... }
+  const peerMap = new Map();
+
+  // ==========================================================
+  // Build Fixed 12-Reporter Multiviewer Wall Once on Startup
+  // ==========================================================
+  function initTwelveMonitors() {
+    reportersGrid.innerHTML = '';
+    for (let m = 1; m <= TOTAL_MONITORS; m++) {
+      const monLabel = `CAM ${String(m).padStart(2, '0')}`;
+      const card = document.createElement('div');
+      card.id = `mon-card-${m}`;
+      card.className = 'reporter-card';
+      card.innerHTML = `
+        <div class="video-stage">
+          <video id="mon-video-${m}" autoplay playsinline muted></video>
+
+          <!-- Looping AirLink Pro Logo Animation (shown whenever no visual is playing) -->
+          <div class="monitor-standby" id="mon-standby-${m}">
+            <div class="standby-logo-wrap">
+              <div class="standby-ring"></div>
+              <div class="standby-ring ring2"></div>
+              <img class="standby-logo-img" src="/assets/airlink-pro-logo.svg" alt="AirLink Pro" />
+            </div>
+            <div class="standby-brand-text">AIRLINK <span>PRO</span></div>
+            <div class="standby-status-text" id="mon-standby-status-${m}">${monLabel} • STANDBY</div>
+          </div>
+
+          <div class="video-overlay-top">
+            <span class="cam-tag" id="mon-camtag-${m}">${monLabel}</span>
+            <span class="tally-pill" id="mon-tallypill-${m}" style="display:none;"></span>
+          </div>
+
+          <div class="video-overlay-bottom" id="mon-meta-bar-${m}" style="display:none;">
+            <div>
+              <div class="rep-meta-name" id="mon-name-${m}"></div>
+              <div class="rep-meta-sub" id="mon-loc-${m}"></div>
+            </div>
+            <div class="rep-telemetry" id="mon-tel-${m}"></div>
+          </div>
+        </div>
+
+        <div class="audio-vu-wrap"><div class="audio-vu-bar" id="mon-vu-${m}"></div></div>
+
+        <!-- Standby Footer (shown when monitor is empty) -->
+        <div class="monitor-standby-footer" id="mon-empty-footer-${m}">
+          <span class="mon-ready">${monLabel} • Waiting for Reporter</span>
+          <span style="color: var(--cyan); font-weight: 700; font-size: 10px;">Developed by Ranju</span>
+        </div>
+
+        <!-- Active Broadcast Controls (shown when reporter is connected to this monitor) -->
+        <div class="reporter-controls" id="mon-controls-${m}" style="display:none;">
+          <div class="control-row" id="mon-slotbtns-${m}"></div>
+          <div class="control-row">
+            <button class="btn btn-sm btn-cyan ifb-btn" id="mon-ifb-${m}">🎙️ IFB</button>
+            <button class="btn btn-sm" id="mon-audio-${m}" title="Listen in Studio">🔇</button>
+            <button class="btn btn-sm btn-red" id="mon-onair-${m}">ON AIR</button>
+            <button class="btn btn-sm btn-amber" id="mon-prev-${m}">STBY</button>
+          </div>
+          <div class="control-row">
+            <button class="btn btn-sm" id="mon-flip-${m}" title="Flip Camera">🔄</button>
+            <button class="btn btn-sm" id="mon-torch-${m}" title="Toggle Flash">🔦</button>
+            <button class="btn btn-sm" id="mon-mute-${m}" title="Mute Reporter Mic">🎤</button>
+            <select class="remote-select" id="mon-qual-${m}" title="Video Quality" style="flex:1;">
+              <option value="480p">480p (4G)</option>
+              <option value="720p">720p HD</option>
+              <option value="1080p">1080p FHD</option>
+            </select>
+          </div>
+        </div>
+      `;
+      reportersGrid.appendChild(card);
+      bindMonitorActions(m);
+    }
+  }
+
+  function showMonitorStandby(m, statusText) {
+    const standby = document.getElementById(`mon-standby-${m}`);
+    const statusEl = document.getElementById(`mon-standby-status-${m}`);
+    if (standby) standby.classList.remove('hidden');
+    if (statusEl && statusText) statusEl.textContent = statusText;
+  }
+
+  function hideMonitorStandby(m) {
+    const standby = document.getElementById(`mon-standby-${m}`);
+    if (standby) standby.classList.add('hidden');
+  }
+
+  function resetMonitorToStandby(m) {
+    const monLabel = `CAM ${String(m).padStart(2, '0')}`;
+    const card = document.getElementById(`mon-card-${m}`);
+    const videoEl = document.getElementById(`mon-video-${m}`);
+    if (card) card.className = 'reporter-card';
+    if (videoEl) {
+      videoEl.srcObject = null;
+      videoEl.removeAttribute('src');
+      videoEl.muted = true;
+    }
+    showMonitorStandby(m, `${monLabel} • STANDBY`);
+    document.getElementById(`mon-camtag-${m}`).textContent = monLabel;
+    document.getElementById(`mon-tallypill-${m}`).style.display = 'none';
+    document.getElementById(`mon-meta-bar-${m}`).style.display = 'none';
+    document.getElementById(`mon-empty-footer-${m}`).style.display = 'flex';
+    document.getElementById(`mon-controls-${m}`).style.display = 'none';
+    document.getElementById(`mon-vu-${m}`).style.width = '0%';
+  }
+
+  function pickMonitorIndexForReporter(rep) {
+    // Check if already assigned
+    for (let m = 1; m <= TOTAL_MONITORS; m++) {
+      if (monitorAssignments[m] === rep.socketId) return m;
+    }
+    // Prefer matching number in Camera ID (e.g., CAM-3 -> Monitor 3)
+    const numMatch = String(rep.cameraId || '').match(/(\d+)/);
+    if (numMatch) {
+      const preferred = parseInt(numMatch[1], 10);
+      if (preferred >= 1 && preferred <= TOTAL_MONITORS && !monitorAssignments[preferred]) {
+        monitorAssignments[preferred] = rep.socketId;
+        return preferred;
+      }
+    }
+    // Otherwise pick first available slot 1..12
+    for (let m = 1; m <= TOTAL_MONITORS; m++) {
+      if (!monitorAssignments[m]) {
+        monitorAssignments[m] = rep.socketId;
+        return m;
+      }
+    }
+    return null;
+  }
+
+  function bindMonitorActions(m) {
+    document.getElementById(`mon-ifb-${m}`).addEventListener('click', async () => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      if (!studioMicStream) {
+        const ok = await initStudioMic();
+        if (!ok) return;
+      }
+      const entry = peerMap.get(repId);
+      if (!entry) return;
+      entry.ifbActive = !entry.ifbActive;
+      const effective = entry.ifbActive || talkAllActive;
+      if (entry.ifbTrack) entry.ifbTrack.enabled = effective;
+      updateMonitorIfbUI(m, effective);
+      syncRelayIfbAudio();
+      socket.emit('ifb-state', {
+        targetSocketId: repId,
+        speaking: effective,
+        operatorName: 'Studio Director'
+      });
+    });
+
+    document.getElementById(`mon-audio-${m}`).addEventListener('click', () => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      const entry = peerMap.get(repId);
+      const videoEl = document.getElementById(`mon-video-${m}`);
+      const btn = document.getElementById(`mon-audio-${m}`);
+      if (!entry || !videoEl) return;
+      entry.monitorAudio = !entry.monitorAudio;
+      videoEl.muted = !entry.monitorAudio;
+      btn.classList.toggle('btn-cyan', entry.monitorAudio);
+      btn.textContent = entry.monitorAudio ? '🔊' : '🔇';
+    });
+
+    document.getElementById(`mon-onair-${m}`).addEventListener('click', () => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      const rep = currentReporters.find((r) => r.socketId === repId);
+      const next = rep && rep.tally === 'ON_AIR' ? 'IDLE' : 'ON_AIR';
+      socket.emit('set-tally', { targetType: 'reporter', reporterSocketId: repId, tally: next });
+    });
+
+    document.getElementById(`mon-prev-${m}`).addEventListener('click', () => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      const rep = currentReporters.find((r) => r.socketId === repId);
+      const next = rep && rep.tally === 'PREVIEW' ? 'IDLE' : 'PREVIEW';
+      socket.emit('set-tally', { targetType: 'reporter', reporterSocketId: repId, tally: next });
+    });
+
+    document.getElementById(`mon-flip-${m}`).addEventListener('click', () => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      socket.emit('remote-command', { targetSocketId: repId, command: 'flip-camera' });
+      showToast('🔄 Flip Camera sent');
+    });
+
+    document.getElementById(`mon-torch-${m}`).addEventListener('click', () => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      socket.emit('remote-command', { targetSocketId: repId, command: 'toggle-torch' });
+      showToast('🔦 Flash Toggle sent');
+    });
+
+    document.getElementById(`mon-mute-${m}`).addEventListener('click', () => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      socket.emit('remote-command', { targetSocketId: repId, command: 'toggle-mute' });
+    });
+
+    document.getElementById(`mon-qual-${m}`).addEventListener('change', (e) => {
+      const repId = monitorAssignments[m];
+      if (!repId) return;
+      socket.emit('remote-command', {
+        targetSocketId: repId,
+        command: 'set-quality',
+        value: e.target.value
+      });
+      showToast(`🎥 Quality switched to ${e.target.value}`);
+    });
+  }
+
+  function updateMonitorIfbUI(m, active) {
+    const btn = document.getElementById(`mon-ifb-${m}`);
+    if (!btn) return;
+    btn.classList.toggle('active', active);
+    btn.textContent = active ? '🎙️ LIVE' : '🎙️ IFB';
+  }
+
+  // =========================
+  // Studio Talkback Mic Setup
+  // =========================
+  async function initStudioMic(deviceId) {
+    try {
+      if (studioMicStream) {
+        studioMicStream.getTracks().forEach((t) => t.stop());
+      }
+      const constraints = {
+        audio: deviceId
+          ? { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          : { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false
+      };
+      studioMicStream = await navigator.mediaDevices.getUserMedia(constraints);
+      const baseTrack = studioMicStream.getAudioTracks()[0];
+
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const mics = devices.filter((d) => d.kind === 'audioinput');
+      studioMicSelect.innerHTML = '';
+      mics.forEach((mic, idx) => {
+        const opt = document.createElement('option');
+        opt.value = mic.deviceId;
+        opt.textContent = mic.label || `Studio Mic ${idx + 1}`;
+        if (deviceId && mic.deviceId === deviceId) opt.selected = true;
+        studioMicSelect.appendChild(opt);
+      });
+
+      startStudioMicMeter(studioMicStream);
+
+      for (const [, entry] of peerMap.entries()) {
+        const cloned = baseTrack.clone();
+        cloned.enabled = entry.ifbActive || talkAllActive;
+        if (entry.ifbSender) await entry.ifbSender.replaceTrack(cloned);
+        if (entry.ifbTrack) entry.ifbTrack.stop();
+        entry.ifbTrack = cloned;
+      }
+
+      showToast('🎙️ Studio IFB Microphone Ready');
+      return true;
+    } catch (err) {
+      showToast('⚠️ Allow Microphone access to use Talkback (IFB)');
+      return false;
+    }
+  }
+
+  function startStudioMicMeter(stream) {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      function tick() {
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        studioMicMeter.style.width = `${Math.min(100, Math.round((sum / data.length / 110) * 100))}%`;
+        requestAnimationFrame(tick);
+      }
+      tick();
+    } catch (_) {}
+  }
+
+  function syncRelayIfbAudio() {
+    const relayTargets = [];
+    for (const [repId, entry] of peerMap.entries()) {
+      if (entry.usingRelay && (talkAllActive || entry.ifbActive)) relayTargets.push(repId);
+    }
+
+    if (relayTargets.length === 0 || !studioMicStream) {
+      if (ifbRelayRecorder) {
+        try {
+          if (ifbRelayRecorder.state !== 'inactive') ifbRelayRecorder.stop();
+        } catch (_) {}
+        ifbRelayRecorder = null;
+      }
+      return;
+    }
+
+    if (ifbRelayRecorder && ifbRelayRecorder.state === 'recording') return;
+
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+    try {
+      const startCycle = () => {
+        const activeRelay = [];
+        for (const [repId, entry] of peerMap.entries()) {
+          if (entry.usingRelay && (talkAllActive || entry.ifbActive)) activeRelay.push(repId);
+        }
+        if (activeRelay.length === 0 || !studioMicStream) {
+          ifbRelayRecorder = null;
+          return;
+        }
+        const rec = new MediaRecorder(studioMicStream, { mimeType: mime });
+        ifbRelayRecorder = rec;
+        const chunks = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        rec.onstop = async () => {
+          if (chunks.length > 0 && socket && socket.connected) {
+            const blob = new Blob(chunks, { type: mime });
+            const buf = await blob.arrayBuffer();
+            for (const [repId, entry] of peerMap.entries()) {
+              if (entry.usingRelay && (talkAllActive || entry.ifbActive)) {
+                socket.emit('ifb-audio-chunk', { targetSocketId: repId, mimeType: mime, data: buf });
+              }
+            }
+          }
+          if (ifbRelayRecorder === rec) startCycle();
+        };
+        rec.start();
+        setTimeout(() => {
+          if (rec.state === 'recording') rec.stop();
+        }, 650);
+      };
+      startCycle();
+    } catch (_) {}
+  }
+
+  studioMicSelect.addEventListener('change', () => {
+    if (studioMicSelect.value) initStudioMic(studioMicSelect.value);
+  });
+
+  talkAllBtn.addEventListener('click', async () => {
+    if (!studioMicStream) {
+      const ok = await initStudioMic();
+      if (!ok) return;
+    }
+    talkAllActive = !talkAllActive;
+    talkAllBtn.classList.toggle('active', talkAllActive);
+    talkAllBtn.textContent = talkAllActive ? '🎙️ TALKING TO ALL...' : '🎙️ TALK ALL';
+
+    for (const [, entry] of peerMap.entries()) {
+      const active = talkAllActive || entry.ifbActive;
+      if (entry.ifbTrack) entry.ifbTrack.enabled = active;
+      updateMonitorIfbUI(entry.monitorIndex, active);
+    }
+
+    syncRelayIfbAudio();
+
+    if (socket) {
+      socket.emit('ifb-state', {
+        targetSocketId: 'ALL',
+        speaking: talkAllActive,
+        operatorName: 'Studio Director'
+      });
+    }
+  });
+
+  // ==========================================================
+  // Dual-Mode Viewer (WebRTC Primary + 4G/5G HTTPS Relay MSE)
+  // ==========================================================
+  function connectToReporter(reporter, monitorIndex) {
+    const repId = reporter.socketId;
+    if (peerMap.has(repId)) return;
+
+    showMonitorStandby(monitorIndex, `CONNECTING ${reporter.cameraId}...`);
+
+    const pc = window.AirLinkConfig.createPeerConnection(config.iceServers);
+    const entry = {
+      monitorIndex,
+      pc,
+      ifbSender: null,
+      ifbTrack: null,
+      ifbActive: false,
+      monitorAudio: false,
+      stream: new MediaStream(),
+      webrtcConnected: false,
+      usingRelay: false,
+      msePlayer: null,
+      fallbackTimer: null,
+      vuRaf: null
+    };
+    peerMap.set(repId, entry);
+
+    if (studioMicStream && studioMicStream.getAudioTracks()[0]) {
+      const cloned = studioMicStream.getAudioTracks()[0].clone();
+      cloned.enabled = talkAllActive;
+      entry.ifbTrack = cloned;
+      entry.ifbSender = pc.addTrack(cloned, new MediaStream([cloned]));
+    } else {
+      const tx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+      entry.ifbSender = tx.sender;
+    }
+
+    pc.ontrack = (event) => {
+      if (entry.usingRelay) return;
+      if (event.streams && event.streams[0]) {
+        entry.stream = event.streams[0];
+      } else {
+        entry.stream.addTrack(event.track);
+      }
+      entry.webrtcConnected = true;
+      clearTimeout(entry.fallbackTimer);
+      attachStreamToMonitor(repId, entry);
+    };
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate && socket) {
+        socket.emit('webrtc-ice', {
+          targetSocketId: repId,
+          candidate: event.candidate
+        });
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') {
+        entry.webrtcConnected = true;
+        clearTimeout(entry.fallbackTimer);
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        if (!entry.usingRelay) {
+          requestRelayForReporter(repId, entry);
+        }
+      }
+    };
+
+    // Automatic 4G/5G HTTPS Relay fallback after 4.5s if WebRTC ICE fails
+    entry.fallbackTimer = setTimeout(() => {
+      if (!entry.webrtcConnected && peerMap.has(repId)) {
+        requestRelayForReporter(repId, entry);
+      }
+    }, 4500);
+
+    socket.emit('viewer-join', {
+      reporterSocketId: repId,
+      viewerRole: 'studio'
+    });
+  }
+
+  function requestRelayForReporter(repId, entry) {
+    if (entry.usingRelay) return;
+    entry.usingRelay = true;
+    showMonitorStandby(entry.monitorIndex, 'SWITCHING TO 4G/5G RELAY...');
+    socket.emit('request-relay', { reporterSocketId: repId });
+  }
+
+  function cleanupReporterPeer(repId) {
+    const entry = peerMap.get(repId);
+    if (!entry) return;
+    const m = entry.monitorIndex;
+    clearTimeout(entry.fallbackTimer);
+    if (entry.vuRaf) cancelAnimationFrame(entry.vuRaf);
+    if (entry.ifbTrack) entry.ifbTrack.stop();
+    if (entry.msePlayer) entry.msePlayer.destroy();
+    try {
+      entry.pc.close();
+    } catch (_) {}
+    peerMap.delete(repId);
+    if (monitorAssignments[m] === repId) {
+      monitorAssignments[m] = null;
+      resetMonitorToStandby(m);
+    }
+    syncRelayIfbAudio();
+  }
+
+  function attachStreamToMonitor(repId, entry) {
+    const m = entry.monitorIndex;
+    const videoEl = document.getElementById(`mon-video-${m}`);
+    if (videoEl && videoEl.srcObject !== entry.stream) {
+      videoEl.srcObject = entry.stream;
+      videoEl.muted = !entry.monitorAudio;
+      videoEl
+        .play()
+        .then(() => hideMonitorStandby(m))
+        .catch(() => {});
+      videoEl.onplaying = () => hideMonitorStandby(m);
+    }
+    const vuBar = document.getElementById(`mon-vu-${m}`);
+    if (vuBar && entry.stream.getAudioTracks().length > 0 && !entry.vuRaf) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = audioCtx.createMediaStreamSource(entry.stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        function loop() {
+          if (!peerMap.has(repId)) return;
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const pct = Math.min(100, Math.round((sum / data.length / 100) * 100));
+          const bar = document.getElementById(`mon-vu-${m}`);
+          if (bar) bar.style.width = `${pct}%`;
+          entry.vuRaf = requestAnimationFrame(loop);
+        }
+        loop();
+      } catch (_) {}
+    }
+  }
+
+  // =========================
+  // Render 6-Slot vMix Rack
+  // =========================
+  function renderSlots() {
+    slotsGrid.innerHTML = '';
+    let connectedSlots = 0;
+
+    currentSlots.forEach((s) => {
+      if (s.vmixConnected) connectedSlots++;
+      const card = document.createElement('div');
+      card.className = `slot-card tally-${s.tally}`;
+
+      const optionsHtml = [
+        `<option value="">— Empty (Standby) —</option>`,
+        ...currentReporters.map(
+          (r) =>
+            `<option value="${r.socketId}" ${s.reporterSocketId === r.socketId ? 'selected' : ''}>${r.cameraId} • ${escapeHtml(r.name)}</option>`
+        )
+      ].join('');
+
+      let statusText = 'Standby Screen';
+      let statusColor = 'var(--text-muted)';
+      if (s.reporterSocketId && s.online) {
+        statusText = `● LIVE: ${s.cameraId}`;
+        statusColor = 'var(--green)';
+      } else if (s.cameraId && !s.reporterSocketId) {
+        statusText = `⟳ Waiting for ${s.cameraId}...`;
+        statusColor = 'var(--amber)';
+      }
+
+      const slotUrl = `${window.location.origin}/vmix/slot/${s.slot}`;
+
+      card.innerHTML = `
+        <div class="slot-top">
+          <div class="slot-badge">SLOT ${s.slot}</div>
+          <span class="vmix-link-status ${s.vmixConnected ? 'connected' : ''}">
+            ${s.vmixConnected ? '● vMix Linked' : 'No vMix Input'}
+          </span>
+        </div>
+        <select class="slot-assign-select" data-slot="${s.slot}">
+          ${optionsHtml}
+        </select>
+        <div class="slot-status-line">
+          <span style="color:${statusColor}; font-weight:600;">${escapeHtml(statusText)}</span>
+          <span>${s.tally === 'ON_AIR' ? '🔴 ON AIR' : s.tally === 'PREVIEW' ? '🟡 STANDBY' : ''}</span>
+        </div>
+        <div class="slot-tally-row">
+          <button class="btn btn-sm btn-red ${s.tally === 'ON_AIR' ? 'active' : ''}" data-slot-tally="${s.slot}" data-val="ON_AIR">ON AIR</button>
+          <button class="btn btn-sm btn-amber ${s.tally === 'PREVIEW' ? 'active' : ''}" data-slot-tally="${s.slot}" data-val="PREVIEW">STANDBY</button>
+          <button class="btn btn-sm" data-slot-tally="${s.slot}" data-val="IDLE" title="Clear Tally">OFF</button>
+        </div>
+        <div class="slot-footer-row">
+          <button class="btn btn-sm" data-copy-url="${slotUrl}">📋 Copy URL</button>
+          <a class="btn btn-sm" href="${slotUrl}" target="_blank">↗ Preview</a>
+        </div>
+      `;
+
+      slotsGrid.appendChild(card);
+    });
+
+    vmixCount.textContent = `${connectedSlots} / ${MAX_SLOTS}`;
+
+    slotsGrid.querySelectorAll('.slot-assign-select').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        socket.emit('assign-slot', {
+          slot: parseInt(sel.dataset.slot, 10),
+          reporterSocketId: sel.value || null
+        });
+      });
+    });
+
+    slotsGrid.querySelectorAll('[data-slot-tally]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        socket.emit('set-tally', {
+          targetType: 'slot',
+          slot: parseInt(btn.dataset.slotTally, 10),
+          tally: btn.dataset.val
+        });
+      });
+    });
+
+    slotsGrid.querySelectorAll('[data-copy-url]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await copyToClipboard(btn.dataset.copyUrl);
+        showToast(`Copied vMix URL: ${btn.dataset.copyUrl}`);
+      });
+    });
+  }
+
+  // ============================================
+  // Sync Online Reporters onto the 12 Monitors
+  // ============================================
+  function renderReporters() {
+    reporterCount.textContent = `${currentReporters.length} / ${TOTAL_MONITORS}`;
+
+    const activeIds = new Set(currentReporters.map((r) => r.socketId));
+
+    // Clean up any disconnected reporters -> smoothly return their monitor to animated logo standby!
+    for (const repId of Array.from(peerMap.keys())) {
+      if (!activeIds.has(repId)) {
+        cleanupReporterPeer(repId);
+      }
+    }
+
+    currentReporters.forEach((rep) => {
+      const m = pickMonitorIndexForReporter(rep);
+      if (!m) return; // All 12 monitors full
+
+      if (!peerMap.has(rep.socketId)) {
+        connectToReporter(rep, m);
+      }
+
+      // If reporter paused live (live === false), show looping logo standby!
+      if (!rep.live) {
+        showMonitorStandby(m, `${rep.cameraId} • PAUSED`);
+      }
+
+      const card = document.getElementById(`mon-card-${m}`);
+      card.className = `reporter-card tally-${rep.tally}`;
+
+      document.getElementById(`mon-camtag-${m}`).textContent = rep.recording
+        ? `${rep.cameraId} • 🔴 REC`
+        : rep.cameraId;
+
+      const tallyPill = document.getElementById(`mon-tallypill-${m}`);
+      tallyPill.style.display = 'inline-block';
+      tallyPill.className = `tally-pill ${rep.tally}`;
+      tallyPill.textContent =
+        rep.tally === 'ON_AIR' ? '● ON AIR' : rep.tally === 'PREVIEW' ? '● STANDBY' : '● LIVE';
+
+      document.getElementById(`mon-meta-bar-${m}`).style.display = 'flex';
+      document.getElementById(`mon-name-${m}`).textContent = rep.name;
+      document.getElementById(`mon-loc-${m}`).textContent = `${rep.location} • ${rep.platform}`;
+
+      const bat = typeof rep.battery === 'number' ? `🔋${rep.battery}%` : '';
+      const transportChip = rep.transport === '4G/5G Relay' ? '📡 4G' : '⚡ P2P';
+      document.getElementById(`mon-tel-${m}`).innerHTML = `
+        <span class="tel-chip">${transportChip}</span>
+        <span class="tel-chip">${rep.quality}</span>
+        ${bat ? `<span class="tel-chip">${bat}</span>` : ''}
+      `;
+
+      document.getElementById(`mon-empty-footer-${m}`).style.display = 'none';
+      document.getElementById(`mon-controls-${m}`).style.display = 'flex';
+
+      // Quick vMix Slot Route Buttons (S1..S6)
+      const slotRow = document.getElementById(`mon-slotbtns-${m}`);
+      slotRow.innerHTML = `<span class="control-label">vMix:</span>`;
+      for (let i = 1; i <= MAX_SLOTS; i++) {
+        const assigned = rep.assignedSlots && rep.assignedSlots.includes(i);
+        const btn = document.createElement('button');
+        btn.className = `btn btn-sm slot-quick-btn ${assigned ? 'assigned' : ''}`;
+        btn.textContent = `S${i}`;
+        btn.title = assigned ? `Remove from vMix Slot ${i}` : `Route to vMix Slot ${i}`;
+        btn.addEventListener('click', () => {
+          socket.emit('assign-slot', {
+            slot: i,
+            reporterSocketId: assigned ? null : rep.socketId
+          });
+        });
+        slotRow.appendChild(btn);
+      }
+
+      document.getElementById(`mon-onair-${m}`).classList.toggle('active', rep.tally === 'ON_AIR');
+      document.getElementById(`mon-prev-${m}`).classList.toggle('active', rep.tally === 'PREVIEW');
+
+      const qualSel = document.getElementById(`mon-qual-${m}`);
+      if (qualSel && qualSel.value !== rep.quality) qualSel.value = rep.quality;
+      const torchBtn = document.getElementById(`mon-torch-${m}`);
+      if (torchBtn) torchBtn.classList.toggle('btn-amber', rep.torch);
+      const muteBtn = document.getElementById(`mon-mute-${m}`);
+      if (muteBtn) {
+        muteBtn.classList.toggle('btn-red', rep.muted);
+        muteBtn.textContent = rep.muted ? '🔇' : '🎤';
+      }
+    });
+  }
+
+  // =========================
+  // Socket.IO Connection & Auth
+  // =========================
+  function connectStudio(pin) {
+    if (socket) socket.disconnect();
+    socket = io({ transports: ['websocket', 'polling'] });
+
+    socket.on('connect', () => {
+      socket.emit('register-studio', { pin }, (resp) => {
+        if (!resp || !resp.ok) {
+          pinError.textContent = (resp && resp.error) || 'Authentication failed';
+          return;
+        }
+        studioAuthenticated = true;
+        pinError.textContent = '';
+        pinModal.classList.add('hidden');
+        serverDot.className = 'dot green';
+        serverStatusText.textContent = 'Studio Online';
+
+        currentReporters = resp.reporters || [];
+        currentSlots = resp.slots || [];
+        renderSlots();
+        renderReporters();
+        populateVmixModal();
+      });
+    });
+
+    socket.on('disconnect', () => {
+      serverDot.className = 'dot red';
+      serverStatusText.textContent = 'Reconnecting...';
+    });
+
+    socket.on('studio-state', (state) => {
+      if (!studioAuthenticated) return;
+      currentReporters = state.reporters || [];
+      currentSlots = state.slots || [];
+      renderSlots();
+      renderReporters();
+    });
+
+    // 4G/5G HTTPS Relay MSE playback for Studio Multiviewer
+    socket.on('relay-init', ({ reporterSocketId, mimeType, data }) => {
+      const entry = peerMap.get(reporterSocketId);
+      if (!entry || entry.webrtcConnected) return;
+      const m = entry.monitorIndex;
+      const videoEl = document.getElementById(`mon-video-${m}`);
+      if (!videoEl) return;
+      entry.usingRelay = true;
+      clearTimeout(entry.fallbackTimer);
+      if (entry.msePlayer) entry.msePlayer.destroy();
+      entry.msePlayer = new window.AirLinkConfig.MseRelayPlayer(videoEl, () => {
+        videoEl.muted = !entry.monitorAudio;
+        videoEl
+          .play()
+          .then(() => hideMonitorStandby(m))
+          .catch(() => {});
+      });
+      entry.msePlayer.init(mimeType, data);
+    });
+
+    socket.on('relay-chunk', ({ reporterSocketId, data }) => {
+      const entry = peerMap.get(reporterSocketId);
+      if (!entry || entry.webrtcConnected || !entry.msePlayer) return;
+      entry.msePlayer.append(data);
+    });
+
+    socket.on('webrtc-offer', async ({ fromSocketId, sdp }) => {
+      const entry = peerMap.get(fromSocketId);
+      if (!entry) return;
+      try {
+        await entry.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        const answer = await entry.pc.createAnswer();
+        await entry.pc.setLocalDescription(answer);
+        socket.emit('webrtc-answer', {
+          targetSocketId: fromSocketId,
+          sdp: entry.pc.localDescription
+        });
+      } catch (err) {
+        console.error('[Studio] Offer error:', err);
+      }
+    });
+
+    socket.on('webrtc-ice', async ({ fromSocketId, candidate }) => {
+      const entry = peerMap.get(fromSocketId);
+      if (!entry || !candidate) return;
+      try {
+        await entry.pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (_) {}
+    });
+  }
+
+  // Initialize the 12-camera wall immediately so it looks pro right away!
+  initTwelveMonitors();
+
+  pinLoginBtn.addEventListener('click', () => connectStudio(studioPinInput.value));
+  studioPinInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') connectStudio(studioPinInput.value);
+  });
+
+  if (!config.pinRequired) {
+    connectStudio('');
+  }
+
+  function populateVmixModal() {
+    vmixUrlList.innerHTML = '';
+    for (let i = 1; i <= MAX_SLOTS; i++) {
+      const url = `${window.location.origin}/vmix/slot/${i}`;
+      const row = document.createElement('div');
+      row.className = 'vmix-url-row';
+      row.innerHTML = `
+        <div><strong>SLOT ${i}:</strong> <code>${url}</code></div>
+        <button class="btn btn-sm btn-cyan">Copy</button>
+      `;
+      row.querySelector('button').addEventListener('click', async () => {
+        await copyToClipboard(url);
+        showToast(`Copied SLOT ${i} URL`);
+      });
+      vmixUrlList.appendChild(row);
+    }
+  }
+
+  openVmixGuideBtn.addEventListener('click', () => {
+    populateVmixModal();
+    vmixModal.classList.remove('hidden');
+  });
+  closeVmixModalBtn.addEventListener('click', () => vmixModal.classList.add('hidden'));
+  vmixModal.addEventListener('click', (e) => {
+    if (e.target === vmixModal) vmixModal.classList.add('hidden');
+  });
+
+  async function copyToClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+})();
