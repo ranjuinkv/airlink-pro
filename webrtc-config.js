@@ -172,20 +172,30 @@ window.AirLinkConfig = (function () {
         const chunk = this.queue.shift();
         this.sourceBuffer.appendBuffer(chunk);
 
-        // Keep latency tight (~0.7s - 1.2s) and prevent buffer overflow
+        // Ultra-low-latency live-edge chaser (~0.35s - 0.75s target)
         if (this.videoEl.buffered && this.videoEl.buffered.length > 0) {
           const end = this.videoEl.buffered.end(this.videoEl.buffered.length - 1);
           const start = this.videoEl.buffered.start(0);
+          const lag = end - this.videoEl.currentTime;
+
           if (!this.hasStarted) {
             this.hasStarted = true;
+            this.videoEl.currentTime = Math.max(start, end - 0.15);
             if (typeof this.onReady === 'function') this.onReady();
+          } else if (lag > 0.95) {
+            // Hard seek right back to live edge if network jitter built a queue
+            this.videoEl.currentTime = Math.max(start, end - 0.14);
+            this.videoEl.playbackRate = 1.0;
+          } else if (lag > 0.42) {
+            // Smoothly catch up without audible glitching
+            this.videoEl.playbackRate = 1.12;
+          } else {
+            this.videoEl.playbackRate = 1.0;
           }
-          if (end - this.videoEl.currentTime > 1.8) {
-            this.videoEl.currentTime = Math.max(0, end - 0.35);
-          }
-          if (end - start > 20 && !this.sourceBuffer.updating) {
+
+          if (end - start > 12 && !this.sourceBuffer.updating) {
             try {
-              this.sourceBuffer.remove(start, end - 8);
+              this.sourceBuffer.remove(start, end - 4);
             } catch (_) {}
           }
         }

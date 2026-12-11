@@ -464,6 +464,9 @@
     // IMPORTANT: Do NOT addTransceiver before setRemoteDescription(offer) in Unified Plan!
     pc.ontrack = (event) => {
       if (entry.usingRelay) return;
+      if (event.receiver && 'playoutDelayHint' in event.receiver) {
+        event.receiver.playoutDelayHint = 0;
+      }
       if (event.streams && event.streams[0]) {
         entry.stream = event.streams[0];
       } else {

@@ -386,7 +386,7 @@
         }
       };
 
-      rec.start(250); // 250ms chunks for low-latency 4G/5G live relay & crash-safe recording
+      rec.start(120); // 120ms ultra-low-latency micro-chunks for live 4G/5G relay & recording
     } catch (err) {
       console.error('[Reporter] Unified MediaRecorder failed:', err);
       transportLabel.textContent = '⚠️ Rec Err';

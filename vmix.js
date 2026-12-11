@@ -122,6 +122,9 @@
 
     pc.ontrack = (event) => {
       if (usingRelay) return;
+      if (event.receiver && 'playoutDelayHint' in event.receiver) {
+        event.receiver.playoutDelayHint = 0;
+      }
       if (event.streams && event.streams[0]) {
         remoteStream = event.streams[0];
       } else {
