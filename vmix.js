@@ -20,7 +20,7 @@
   const slateStatus = document.getElementById('slateStatus');
   const unmutePrompt = document.getElementById('unmutePrompt');
 
-  cleanVideo.style.objectFit = 'contain';
+  cleanVideo.style.objectFit = 'cover';
   cleanVideo.style.background = '#000';
 
   slateChannel.textContent = (config.channelName || 'Kozhikode Vision').toUpperCase();

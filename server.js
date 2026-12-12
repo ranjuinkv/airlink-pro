@@ -290,30 +290,55 @@ io.on('connection', (socket) => {
     broadcastStateToStudios();
   });
 
-  // 3. Mobile Reporter Registration
+  // 3. Mobile Reporter Registration (Multi-Cam Safe: up to 12 simultaneous cameras!)
   socket.on('register-reporter', (data = {}, ack) => {
-    const { pin, cameraId, name, location, quality, facingMode, platform } = data;
+    const { pin, cameraId, deviceId, name, location, quality, facingMode, platform } = data;
     if (!verifyPin(pin)) {
       if (typeof ack === 'function') ack({ ok: false, error: 'Invalid Studio PIN' });
       return;
     }
 
-    const cleanCamId = String(cameraId || `CAM-${Math.floor(100 + Math.random() * 900)}`)
+    const cleanDeviceId = deviceId ? String(deviceId).trim().slice(0, 64) : null;
+    let requestedCamId = String(cameraId || 'AUTO')
       .trim()
       .toUpperCase()
       .slice(0, 24);
-    const cleanName = String(name || cleanCamId).trim().slice(0, 40);
 
-    for (const [oldId, oldRep] of reporters.entries()) {
-      if (oldRep.cameraId === cleanCamId && oldId !== socket.id) {
-        io.to(oldId).emit('force-disconnect', { reason: 'Replaced by a newer connection with the same Camera ID.' });
-        reporters.delete(oldId);
-        relayCache.delete(oldId);
+    // 1. If the EXACT same physical phone (deviceId) reconnected, replace only its own old socket
+    if (cleanDeviceId) {
+      for (const [oldId, oldRep] of reporters.entries()) {
+        if (oldRep.deviceId && oldRep.deviceId === cleanDeviceId && oldId !== socket.id) {
+          reporters.delete(oldId);
+          relayCache.delete(oldId);
+          for (const slotObj of slots) {
+            if (slotObj.reporterSocketId === oldId) {
+              slotObj.reporterSocketId = socket.id;
+            }
+          }
+        }
       }
     }
 
+    // 2. Ensure unique Camera ID so connecting a 2nd/3rd/.../12th phone NEVER kicks out CAM-1!
+    const usedCamIds = new Set(
+      Array.from(reporters.values())
+        .filter((r) => r.socketId !== socket.id)
+        .map((r) => r.cameraId)
+    );
+
+    let cleanCamId = requestedCamId;
+    if (!cleanCamId || cleanCamId === 'AUTO' || usedCamIds.has(cleanCamId)) {
+      // Find first free CAM-1 .. CAM-12 (or higher)
+      let n = 1;
+      while (usedCamIds.has(`CAM-${n}`)) n++;
+      cleanCamId = `CAM-${n}`;
+    }
+
+    const cleanName = String(name || cleanCamId).trim().slice(0, 40);
+
     const reporterObj = {
       socketId: socket.id,
+      deviceId: cleanDeviceId,
       cameraId: cleanCamId,
       name: cleanName,
       location: String(location || 'Outdoor 4G/5G').trim().slice(0, 40),

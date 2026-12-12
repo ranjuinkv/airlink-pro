@@ -46,6 +46,18 @@
   const setupError = document.getElementById('setupError');
   const openCamConnectBtn = document.getElementById('openCamConnectBtn');
 
+  // Unique persistent Device ID per phone (so multiple phones never kick each other off!)
+  let deviceId = '';
+  try {
+    deviceId = localStorage.getItem('airlink_device_id') || '';
+    if (!deviceId) {
+      deviceId = 'DEV-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+      localStorage.setItem('airlink_device_id', deviceId);
+    }
+  } catch (_) {
+    deviceId = 'DEV-' + Math.random().toString(36).slice(2, 10);
+  }
+
   // Restore saved preferences
   try {
     const saved = JSON.parse(localStorage.getItem('airlink_reporter_prefs') || '{}');
@@ -348,13 +360,13 @@
 
     unifiedMimeType = window.AirLinkConfig.pickRecorderMimeType() || 'video/webm';
     const preset = window.AirLinkConfig.QUALITY_PRESETS[currentQuality] || window.AirLinkConfig.QUALITY_PRESETS['720p'];
-    const bitrate = Math.min(preset.maxBitrate, 1600000);
+    const bitrate = preset.relayBitrate || 3000000;
 
     relayInitSent = false;
 
     try {
       const opts = MediaRecorder.isTypeSupported(unifiedMimeType)
-        ? { mimeType: unifiedMimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 64000 }
+        ? { mimeType: unifiedMimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 96000 }
         : { videoBitsPerSecond: bitrate };
 
       const rec = new MediaRecorder(broadcastStream, opts);
@@ -386,7 +398,7 @@
         }
       };
 
-      rec.start(120); // 120ms ultra-low-latency micro-chunks for live 4G/5G relay & recording
+      rec.start(180); // 180ms balanced chunks for sharp HD clarity & low latency!
     } catch (err) {
       console.error('[Reporter] Unified MediaRecorder failed:', err);
       transportLabel.textContent = '⚠️ Rec Err';
@@ -678,12 +690,17 @@
 
       socket.emit(
         'register-reporter',
-        { pin, cameraId, name, location, quality: currentQuality, facingMode, platform },
+        { pin, cameraId, deviceId, name, location, quality: currentQuality, facingMode, platform },
         (resp) => {
           if (!resp || !resp.ok) {
             setupError.textContent = (resp && resp.error) || 'Invalid Studio PIN';
             setupModal.classList.remove('hidden');
             return;
+          }
+          // Use server-assigned unique Camera ID (auto-assigns CAM-2, CAM-3... if CAM-1 is already live!)
+          if (resp.cameraId) {
+            camIdLabel.textContent = resp.cameraId;
+            inputCameraId.value = resp.cameraId;
           }
           setupError.textContent = '';
           setupModal.classList.add('hidden');
