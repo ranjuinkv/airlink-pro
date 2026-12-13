@@ -22,6 +22,7 @@
   const studioMicSelect = document.getElementById('studioMicSelect');
   const studioMicMeter = document.getElementById('studioMicMeter');
   const talkAllBtn = document.getElementById('talkAllBtn');
+  const roomLockBtn = document.getElementById('roomLockBtn');
 
   const pinModal = document.getElementById('pinModal');
   const studioPinInput = document.getElementById('studioPinInput');
@@ -60,7 +61,28 @@
   let studioAuthenticated = false;
   let currentReporters = [];
   let currentSlots = [];
+  let roomLocked = false;
+  let vmixSecretKey = '';
   let studioMicStream = null;
+
+  function buildVmixSlotUrl(slotNum) {
+    const base = `${window.location.origin}/vmix/slot/${slotNum}`;
+    return vmixSecretKey ? `${base}?key=${encodeURIComponent(vmixSecretKey)}` : base;
+  }
+
+  function updateRoomLockUI() {
+    if (!roomLockBtn) return;
+    roomLockBtn.classList.toggle('btn-red', roomLocked);
+    roomLockBtn.classList.toggle('active', roomLocked);
+    roomLockBtn.textContent = roomLocked ? '🔒 Room LOCKED' : '🔓 Room Open';
+  }
+
+  if (roomLockBtn) {
+    roomLockBtn.addEventListener('click', () => {
+      if (!socket || !studioAuthenticated) return;
+      socket.emit('set-room-lock', { locked: !roomLocked });
+    });
+  }
   let talkAllActive = false;
   let ifbRelayRecorder = null;
   let audioCtx = null;
@@ -139,6 +161,7 @@
               <option value="720p" selected>720p HD</option>
               <option value="1080p">1080p FHD</option>
             </select>
+            <button class="btn btn-sm btn-red" id="mon-kick-${m}" title="Kick / Disconnect this Camera">🚫 Kick</button>
           </div>
         </div>
       `;
@@ -291,6 +314,13 @@
         value: e.target.value
       });
       showToast(`🎥 Quality switched to ${e.target.value}`);
+    });
+
+    document.getElementById(`mon-kick-${m}`).addEventListener('click', () => {
+      const repId = monitorAssignments[m];
+      if (!repId || !socket) return;
+      socket.emit('kick-reporter', { targetSocketId: repId });
+      showToast('🚫 Disconnected reporter camera');
     });
   }
 
@@ -636,7 +666,7 @@
 
         <div class="slot-footer-row">
           <button class="btn btn-sm" id="slot-copy-${slot}">📋 Copy URL</button>
-          <a class="btn btn-sm" href="${slotUrl}" target="_blank">↗ Preview</a>
+          <a class="btn btn-sm" id="slot-preview-link-${slot}" href="${slotUrl}" target="_blank">↗ Preview</a>
         </div>
       `;
       slotsGrid.appendChild(card);
@@ -659,8 +689,9 @@
         if (socket) socket.emit('set-tally', { targetType: 'slot', slot, tally: 'IDLE' });
       });
       document.getElementById(`slot-copy-${slot}`).addEventListener('click', async () => {
-        await copyToClipboard(slotUrl);
-        showToast(`Copied vMix URL: ${slotUrl}`);
+        const securedUrl = buildVmixSlotUrl(slot);
+        await copyToClipboard(securedUrl);
+        showToast(`Copied Protected vMix Slot ${slot} URL`);
       });
     }
 
@@ -735,6 +766,8 @@
 
       document.getElementById(`slot-btn-onair-${s.slot}`).classList.toggle('active', s.tally === 'ON_AIR');
       document.getElementById(`slot-btn-prev-${s.slot}`).classList.toggle('active', s.tally === 'PREVIEW');
+      const prevLink = document.getElementById(`slot-preview-link-${s.slot}`);
+      if (prevLink) prevLink.href = buildVmixSlotUrl(s.slot);
     });
 
     vmixCount.textContent = `${connectedSlots} / ${MAX_SLOTS}`;
@@ -902,6 +935,9 @@
 
         currentReporters = resp.reporters || [];
         currentSlots = resp.slots || [];
+        roomLocked = Boolean(resp.roomLocked);
+        vmixSecretKey = resp.vmixKey || '';
+        updateRoomLockUI();
         renderSlots();
         renderReporters();
         populateVmixModal();
@@ -917,6 +953,10 @@
       if (!studioAuthenticated) return;
       currentReporters = state.reporters || [];
       currentSlots = state.slots || [];
+      if (typeof state.roomLocked === 'boolean') {
+        roomLocked = state.roomLocked;
+        updateRoomLockUI();
+      }
       renderSlots();
       renderReporters();
     });
@@ -1133,7 +1173,7 @@
   function populateVmixModal() {
     vmixUrlList.innerHTML = '';
     for (let i = 1; i <= MAX_SLOTS; i++) {
-      const url = `${window.location.origin}/vmix/slot/${i}`;
+      const url = buildVmixSlotUrl(i);
       const row = document.createElement('div');
       row.className = 'vmix-url-row';
       row.innerHTML = `

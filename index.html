@@ -51,6 +51,7 @@
           🎙️ TALK ALL
         </button>
       </div>
+      <button class="btn" id="roomLockBtn" title="Lock studio to block new cameras from joining">🔓 Room Open</button>
       <button class="btn" id="openVmixGuideBtn">🎬 vMix 6-Slot URLs</button>
       <a class="btn btn-cyan" id="downloadApkBtn" href="/download/AirLink-Pro.apk" download>📲 Download Android App (APK)</a>
       <a class="btn" href="/reporter" target="_blank">📱 Web Reporter</a>
@@ -149,9 +150,9 @@
       </div>
       <div>
         <label for="studioPinInput" style="font-size: 12px; color: var(--text-secondary); display:block; margin-bottom:6px; font-weight:600;">
-          Studio Access PIN (Default: 1234)
+          Studio Admin PIN
         </label>
-        <input type="password" id="studioPinInput" class="input-field" placeholder="Enter Studio PIN" value="1234" />
+        <input type="password" id="studioPinInput" class="input-field" placeholder="Enter Studio Admin PIN" autocomplete="off" />
         <div class="error-msg" id="pinError"></div>
       </div>
       <button class="btn btn-cyan login-submit-btn" id="pinLoginBtn">

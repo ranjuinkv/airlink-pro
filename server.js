@@ -15,6 +15,8 @@ const { Server } = require('socket.io');
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const CHANNEL_NAME = process.env.CHANNEL_NAME || 'Kozhikode Vision';
 const STUDIO_PIN = (process.env.STUDIO_PIN ?? '1234').trim();
+const REPORTER_PIN = (process.env.REPORTER_PIN ?? STUDIO_PIN).trim();
+const VMIX_KEY = (process.env.VMIX_KEY ?? '').trim();
 const MAX_SLOTS = Math.min(Math.max(parseInt(process.env.MAX_SLOTS || '6', 10), 1), 12);
 
 let ICE_SERVERS = [
@@ -102,6 +104,11 @@ app.get('/vmix/slot/:slotNumber', (req, res) => {
   if (Number.isNaN(num) || num < 1 || num > MAX_SLOTS) {
     return res.status(404).send(`Invalid vMix slot. Valid range: 1 to ${MAX_SLOTS}`);
   }
+  if (VMIX_KEY && String(req.query.key || '').trim() !== VMIX_KEY) {
+    return res
+      .status(403)
+      .send('403 Forbidden â€” AirLink Pro Private vMix Feed. Valid access key required.');
+  }
   res.sendFile(path.join(__dirname, 'vmix.html'));
 });
 
@@ -137,6 +144,7 @@ const reporters = new Map();       // socketId -> reporter metadata
 const relayCache = new Map();      // socketId -> { mimeType, initChunk }
 const studios = new Set();         // socketId
 const vmixClients = new Map();     // socketId -> { slot: number }
+let roomLocked = false;            // Studio Director can lock out new reporter joins!
 
 const slots = Array.from({ length: MAX_SLOTS }, (_, idx) => ({
   slot: idx + 1,
@@ -173,7 +181,8 @@ function broadcastStateToStudios() {
     reporters: getSerializedReporters(),
     slots: getSerializedSlots(),
     channelName: CHANNEL_NAME,
-    maxSlots: MAX_SLOTS
+    maxSlots: MAX_SLOTS,
+    roomLocked
   };
   for (const studioId of studios) {
     io.to(studioId).emit('studio-state', payload);
@@ -218,9 +227,20 @@ function recomputeReporterTally(reporterSocketId) {
   });
 }
 
-function verifyPin(pin) {
+function verifyStudioPin(pin) {
   if (!STUDIO_PIN) return true;
   return String(pin || '').trim() === STUDIO_PIN;
+}
+
+function verifyReporterPin(pin) {
+  if (!REPORTER_PIN) return true;
+  const clean = String(pin || '').trim();
+  return clean === REPORTER_PIN || clean === STUDIO_PIN;
+}
+
+function verifyVmixKey(key) {
+  if (!VMIX_KEY) return true;
+  return String(key || '').trim() === VMIX_KEY;
 }
 
 // Helper: find all viewer socket IDs watching a given reporter (studios + assigned vMix slots)
@@ -242,10 +262,10 @@ function getViewersForReporter(reporterSocketId) {
 io.on('connection', (socket) => {
   console.log(`[Socket] Connected: ${socket.id}`);
 
-  // 1. Studio Receiver Dashboard Registration
+  // 1. Studio Receiver Dashboard Registration (Admin PIN Only)
   socket.on('register-studio', ({ pin } = {}, ack) => {
-    if (!verifyPin(pin)) {
-      if (typeof ack === 'function') ack({ ok: false, error: 'Invalid Studio PIN' });
+    if (!verifyStudioPin(pin)) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Invalid Studio Admin PIN' });
       return;
     }
     studios.add(socket.id);
@@ -257,14 +277,20 @@ io.on('connection', (socket) => {
         reporters: getSerializedReporters(),
         slots: getSerializedSlots(),
         channelName: CHANNEL_NAME,
-        maxSlots: MAX_SLOTS
+        maxSlots: MAX_SLOTS,
+        roomLocked,
+        vmixKey: VMIX_KEY
       });
     }
     broadcastStateToStudios();
   });
 
-  // 2. vMix Clean Feed Slot Registration
-  socket.on('register-vmix', ({ slot } = {}, ack) => {
+  // 2. vMix Clean Feed Slot Registration (Secret Key Protected)
+  socket.on('register-vmix', ({ slot, key } = {}, ack) => {
+    if (!verifyVmixKey(key)) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Unauthorized vMix access key' });
+      return;
+    }
     const slotNum = parseInt(slot, 10);
     if (Number.isNaN(slotNum) || slotNum < 1 || slotNum > MAX_SLOTS) {
       if (typeof ack === 'function') ack({ ok: false, error: 'Invalid slot number' });
@@ -290,11 +316,15 @@ io.on('connection', (socket) => {
     broadcastStateToStudios();
   });
 
-  // 3. Mobile Reporter Registration (Multi-Cam Safe: up to 12 simultaneous cameras!)
+  // 3. Mobile Reporter Registration (Reporter PIN + Room Lock + Multi-Cam Safe)
   socket.on('register-reporter', (data = {}, ack) => {
     const { pin, cameraId, deviceId, name, location, quality, facingMode, platform } = data;
-    if (!verifyPin(pin)) {
-      if (typeof ack === 'function') ack({ ok: false, error: 'Invalid Studio PIN' });
+    if (!verifyReporterPin(pin)) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Invalid Reporter Access PIN' });
+      return;
+    }
+    if (roomLocked) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Studio is currently LOCKED by Director.' });
       return;
     }
 
@@ -578,6 +608,33 @@ io.on('connection', (socket) => {
     if (!studios.has(socket.id)) return;
     if (!reporters.has(targetSocketId)) return;
     io.to(targetSocketId).emit('remote-command', { command, value });
+  });
+
+  // 9b. Studio Security -> Lock/Unlock Room & Kick Unauthorized Reporter
+  socket.on('set-room-lock', ({ locked } = {}) => {
+    if (!studios.has(socket.id)) return;
+    roomLocked = Boolean(locked);
+    console.log(`[Security] Studio Room ${roomLocked ? 'LOCKED' : 'UNLOCKED'} by ${socket.id}`);
+    broadcastStateToStudios();
+  });
+
+  socket.on('kick-reporter', ({ targetSocketId } = {}) => {
+    if (!studios.has(socket.id)) return;
+    if (!reporters.has(targetSocketId)) return;
+    const rep = reporters.get(targetSocketId);
+    console.log(`[Security] Kicked reporter ${rep.cameraId} (${targetSocketId})`);
+    io.to(targetSocketId).emit('force-disconnect', { reason: 'Disconnected by Studio Director.' });
+    reporters.delete(targetSocketId);
+    relayCache.delete(targetSocketId);
+    for (const slotObj of slots) {
+      if (slotObj.reporterSocketId === targetSocketId) {
+        slotObj.reporterSocketId = null;
+        slotObj.cameraId = null;
+        slotObj.tally = 'IDLE';
+        notifyVmixSlot(slotObj.slot);
+      }
+    }
+    broadcastStateToStudios();
   });
 
   // 10. WebRTC Signaling Relay

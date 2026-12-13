@@ -188,9 +188,13 @@
     }
   }
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const vmixKey = urlParams.get('key') || '';
+
   socket.on('connect', () => {
-    socket.emit('register-vmix', { slot: slotNumber }, (resp) => {
+    socket.emit('register-vmix', { slot: slotNumber, key: vmixKey }, (resp) => {
       if (resp && resp.ok) handleSlotUpdate(resp);
+      else if (resp && resp.error) showStandby(`ACCESS DENIED • ${resp.error.toUpperCase()}`, true);
     });
   });
 

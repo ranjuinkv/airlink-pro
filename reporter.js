@@ -818,6 +818,19 @@
       else if (command === 'toggle-mute') toggleMute();
       else if (command === 'set-quality' && value) await startCamera(value, facingMode);
     });
+
+    socket.on('force-disconnect', ({ reason } = {}) => {
+      isLive = false;
+      closeAllViewerPeers();
+      deactivateRelayStream();
+      if (isRecording) stopLocalRecording();
+      updateTallyUI('OFFLINE');
+      setupError.textContent = reason || 'Disconnected by Studio Director.';
+      setupModal.classList.remove('hidden');
+      try {
+        socket.disconnect();
+      } catch (_) {}
+    });
   }
 
   // UI Handlers
