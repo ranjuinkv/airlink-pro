@@ -73,6 +73,38 @@
       <div class="slots-grid" id="slotsGrid"></div>
     </section>
 
+    <!-- Studio Director Cue / Live Text Prompter Bar -->
+    <section class="cue-panel">
+      <div class="cue-bar-top">
+        <span class="section-title" style="margin:0;">
+          <span class="accent">■</span> Studio Director Cue (Send Text to Camera Screen)
+        </span>
+        <div class="cue-input-row">
+          <select id="cueTargetSelect" class="remote-select" style="min-width:155px; padding:7px 10px; font-size:12px;">
+            <option value="ALL">📢 All Online Cameras</option>
+          </select>
+          <input
+            type="text"
+            id="cueMessageInput"
+            class="cue-text-input"
+            placeholder="Type cue in Malayalam or English (e.g., 2 മിനിറ്റിൽ ലൈവ്, Zoom In)..."
+            maxlength="140"
+          />
+          <button class="btn btn-cyan" id="sendCueBtn">📢 Send to Camera</button>
+        </div>
+      </div>
+      <div class="cue-quick-row">
+        <button class="btn btn-sm btn-red" data-quick-cue="🎬 3... 2... 1... LIVE!" data-cue-style="urgent">🎬 3..2..1 LIVE</button>
+        <button class="btn btn-sm btn-amber" data-quick-cue="⏳ STANDBY — READY IN 10 SEC" data-cue-style="amber">⏳ READY 10s</button>
+        <button class="btn btn-sm" data-quick-cue="🔍 ZOOM IN">🔍 Zoom In</button>
+        <button class="btn btn-sm" data-quick-cue="↔️ ZOOM OUT / WIDE SHOT">↔️ Wide Shot</button>
+        <button class="btn btn-sm" data-quick-cue="🎤 CHECK MIC / AUDIO LOW">🎤 Check Mic</button>
+        <button class="btn btn-sm" data-quick-cue="📸 HOLD CAMERA STEADY">📸 Hold Steady</button>
+        <button class="btn btn-sm btn-amber" data-quick-cue="⏱️ WRAP UP IN 30 SEC" data-cue-style="amber">⏱️ Wrap Up 30s</button>
+        <button class="btn btn-sm" data-quick-cue="✅ GREAT SHOT!">✅ Great Shot</button>
+      </div>
+    </section>
+
     <!-- 12-Reporter Multiviewer Wall -->
     <section>
       <div class="section-header">

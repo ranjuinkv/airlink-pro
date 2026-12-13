@@ -34,6 +34,11 @@
   const vmixUrlList = document.getElementById('vmixUrlList');
   const toastEl = document.getElementById('toast');
 
+  // Studio Director Cue Bar DOM
+  const cueTargetSelect = document.getElementById('cueTargetSelect');
+  const cueMessageInput = document.getElementById('cueMessageInput');
+  const sendCueBtn = document.getElementById('sendCueBtn');
+
   channelNameLabel.textContent = config.channelName || 'Kozhikode Vision';
 
   // Live Clock
@@ -588,19 +593,122 @@
     }
   }
 
-  // =========================
-  // Render 6-Slot vMix Rack
-  // =========================
-  function renderSlots() {
+  // ==========================================================
+  // Render 6-Slot vMix Rack (with Persistent Live Mini Preview!)
+  // ==========================================================
+  function initSixSlots() {
     slotsGrid.innerHTML = '';
+    for (let slot = 1; slot <= MAX_SLOTS; slot++) {
+      const slotUrl = `${window.location.origin}/vmix/slot/${slot}`;
+      const card = document.createElement('div');
+      card.id = `slot-card-${slot}`;
+      card.className = 'slot-card tally-IDLE';
+      card.innerHTML = `
+        <div class="slot-top">
+          <div class="slot-badge">SLOT ${slot}</div>
+          <span class="vmix-link-status" id="slot-vmix-status-${slot}">No vMix Input</span>
+        </div>
+
+        <!-- Live Mini Preview Monitor for this vMix Slot -->
+        <div class="slot-mini-screen">
+          <canvas class="slot-mini-canvas" id="slot-canvas-${slot}" width="256" height="144"></canvas>
+          <div class="slot-mini-standby" id="slot-standby-${slot}">
+            <img src="/assets/airlink-pro-logo.svg" alt="AirLink Pro" />
+            <span>SLOT ${slot} STANDBY</span>
+          </div>
+          <span class="slot-mini-badge" id="slot-minibadge-${slot}">SLOT ${slot}</span>
+        </div>
+
+        <select class="slot-assign-select" id="slot-select-${slot}" data-slot="${slot}">
+          <option value="">— Empty (Standby) —</option>
+        </select>
+
+        <div class="slot-status-line">
+          <span id="slot-status-text-${slot}" style="color:var(--text-muted); font-weight:600;">Standby Screen</span>
+          <span id="slot-tally-icon-${slot}"></span>
+        </div>
+
+        <div class="slot-tally-row">
+          <button class="btn btn-sm btn-red" id="slot-btn-onair-${slot}">ON AIR</button>
+          <button class="btn btn-sm btn-amber" id="slot-btn-prev-${slot}">STANDBY</button>
+          <button class="btn btn-sm" id="slot-btn-off-${slot}" title="Clear Tally">OFF</button>
+        </div>
+
+        <div class="slot-footer-row">
+          <button class="btn btn-sm" id="slot-copy-${slot}">📋 Copy URL</button>
+          <a class="btn btn-sm" href="${slotUrl}" target="_blank">↗ Preview</a>
+        </div>
+      `;
+      slotsGrid.appendChild(card);
+
+      document.getElementById(`slot-select-${slot}`).addEventListener('change', (e) => {
+        if (!socket) return;
+        socket.emit('assign-slot', {
+          slot,
+          reporterSocketId: e.target.value || null
+        });
+      });
+
+      document.getElementById(`slot-btn-onair-${slot}`).addEventListener('click', () => {
+        if (socket) socket.emit('set-tally', { targetType: 'slot', slot, tally: 'ON_AIR' });
+      });
+      document.getElementById(`slot-btn-prev-${slot}`).addEventListener('click', () => {
+        if (socket) socket.emit('set-tally', { targetType: 'slot', slot, tally: 'PREVIEW' });
+      });
+      document.getElementById(`slot-btn-off-${slot}`).addEventListener('click', () => {
+        if (socket) socket.emit('set-tally', { targetType: 'slot', slot, tally: 'IDLE' });
+      });
+      document.getElementById(`slot-copy-${slot}`).addEventListener('click', async () => {
+        await copyToClipboard(slotUrl);
+        showToast(`Copied vMix URL: ${slotUrl}`);
+      });
+    }
+
+    // 15 FPS lightweight live preview mirror from the 12-reporter monitors into the 6 vMix slot mini screens!
+    setInterval(() => {
+      currentSlots.forEach((s) => {
+        const canvas = document.getElementById(`slot-canvas-${s.slot}`);
+        const standby = document.getElementById(`slot-standby-${s.slot}`);
+        if (!canvas || !standby) return;
+
+        let drewFrame = false;
+        if (s.reporterSocketId && s.online) {
+          const entry = peerMap.get(s.reporterSocketId);
+          if (entry) {
+            const srcVideo = document.getElementById(`mon-video-${entry.monitorIndex}`);
+            if (srcVideo && srcVideo.readyState >= 2 && srcVideo.videoWidth > 0) {
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(srcVideo, 0, 0, canvas.width, canvas.height);
+                drewFrame = true;
+              }
+            }
+          }
+        }
+        canvas.classList.toggle('live', drewFrame);
+        standby.classList.toggle('hidden', drewFrame);
+      });
+    }, 66);
+  }
+
+  function renderSlots() {
     let connectedSlots = 0;
 
     currentSlots.forEach((s) => {
       if (s.vmixConnected) connectedSlots++;
-      const card = document.createElement('div');
+      const card = document.getElementById(`slot-card-${s.slot}`);
+      if (!card) return;
       card.className = `slot-card tally-${s.tally}`;
 
-      const optionsHtml = [
+      const vmixBadge = document.getElementById(`slot-vmix-status-${s.slot}`);
+      vmixBadge.className = `vmix-link-status ${s.vmixConnected ? 'connected' : ''}`;
+      vmixBadge.textContent = s.vmixConnected ? '● vMix Linked' : 'No vMix Input';
+
+      const miniBadge = document.getElementById(`slot-minibadge-${s.slot}`);
+      miniBadge.textContent = s.cameraId ? `SLOT ${s.slot} • ${s.cameraId}` : `SLOT ${s.slot}`;
+
+      const sel = document.getElementById(`slot-select-${s.slot}`);
+      sel.innerHTML = [
         `<option value="">— Empty (Standby) —</option>`,
         ...currentReporters.map(
           (r) =>
@@ -618,64 +726,70 @@
         statusColor = 'var(--amber)';
       }
 
-      const slotUrl = `${window.location.origin}/vmix/slot/${s.slot}`;
+      const statusEl = document.getElementById(`slot-status-text-${s.slot}`);
+      statusEl.textContent = statusText;
+      statusEl.style.color = statusColor;
 
-      card.innerHTML = `
-        <div class="slot-top">
-          <div class="slot-badge">SLOT ${s.slot}</div>
-          <span class="vmix-link-status ${s.vmixConnected ? 'connected' : ''}">
-            ${s.vmixConnected ? '● vMix Linked' : 'No vMix Input'}
-          </span>
-        </div>
-        <select class="slot-assign-select" data-slot="${s.slot}">
-          ${optionsHtml}
-        </select>
-        <div class="slot-status-line">
-          <span style="color:${statusColor}; font-weight:600;">${escapeHtml(statusText)}</span>
-          <span>${s.tally === 'ON_AIR' ? '🔴 ON AIR' : s.tally === 'PREVIEW' ? '🟡 STANDBY' : ''}</span>
-        </div>
-        <div class="slot-tally-row">
-          <button class="btn btn-sm btn-red ${s.tally === 'ON_AIR' ? 'active' : ''}" data-slot-tally="${s.slot}" data-val="ON_AIR">ON AIR</button>
-          <button class="btn btn-sm btn-amber ${s.tally === 'PREVIEW' ? 'active' : ''}" data-slot-tally="${s.slot}" data-val="PREVIEW">STANDBY</button>
-          <button class="btn btn-sm" data-slot-tally="${s.slot}" data-val="IDLE" title="Clear Tally">OFF</button>
-        </div>
-        <div class="slot-footer-row">
-          <button class="btn btn-sm" data-copy-url="${slotUrl}">📋 Copy URL</button>
-          <a class="btn btn-sm" href="${slotUrl}" target="_blank">↗ Preview</a>
-        </div>
-      `;
+      document.getElementById(`slot-tally-icon-${s.slot}`).textContent =
+        s.tally === 'ON_AIR' ? '🔴 ON AIR' : s.tally === 'PREVIEW' ? '🟡 STANDBY' : '';
 
-      slotsGrid.appendChild(card);
+      document.getElementById(`slot-btn-onair-${s.slot}`).classList.toggle('active', s.tally === 'ON_AIR');
+      document.getElementById(`slot-btn-prev-${s.slot}`).classList.toggle('active', s.tally === 'PREVIEW');
     });
 
     vmixCount.textContent = `${connectedSlots} / ${MAX_SLOTS}`;
 
-    slotsGrid.querySelectorAll('.slot-assign-select').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        socket.emit('assign-slot', {
-          slot: parseInt(sel.dataset.slot, 10),
-          reporterSocketId: sel.value || null
-        });
-      });
-    });
+    // Also keep Studio Director Cue target dropdown synced with online cameras
+    if (cueTargetSelect) {
+      const prevVal = cueTargetSelect.value || 'ALL';
+      cueTargetSelect.innerHTML = [
+        `<option value="ALL">📢 All Online Cameras (${currentReporters.length})</option>`,
+        ...currentReporters.map(
+          (r) => `<option value="${r.socketId}">${r.cameraId} • ${escapeHtml(r.name)}</option>`
+        )
+      ].join('');
+      if (prevVal === 'ALL' || currentReporters.some((r) => r.socketId === prevVal)) {
+        cueTargetSelect.value = prevVal;
+      }
+    }
+  }
 
-    slotsGrid.querySelectorAll('[data-slot-tally]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        socket.emit('set-tally', {
-          targetType: 'slot',
-          slot: parseInt(btn.dataset.slotTally, 10),
-          tally: btn.dataset.val
-        });
-      });
+  // Studio Director Cue Sender
+  function sendDirectorCue(msg, style = 'info') {
+    const clean = String(msg || '').trim();
+    if (!clean || !socket || !socket.connected) return;
+    const targetSocketId = cueTargetSelect ? cueTargetSelect.value : 'ALL';
+    socket.emit('studio-cue', {
+      targetSocketId,
+      message: clean,
+      style,
+      durationSec: 9
     });
+    showToast(`📢 Sent Cue to ${targetSocketId === 'ALL' ? 'All Cameras' : 'Camera'}: "${clean}"`);
+  }
 
-    slotsGrid.querySelectorAll('[data-copy-url]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        await copyToClipboard(btn.dataset.copyUrl);
-        showToast(`Copied vMix URL: ${btn.dataset.copyUrl}`);
-      });
+  if (sendCueBtn) {
+    sendCueBtn.addEventListener('click', () => {
+      if (!cueMessageInput.value.trim()) return;
+      sendDirectorCue(cueMessageInput.value, 'info');
+      cueMessageInput.value = '';
     });
   }
+
+  if (cueMessageInput) {
+    cueMessageInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && cueMessageInput.value.trim()) {
+        sendDirectorCue(cueMessageInput.value, 'info');
+        cueMessageInput.value = '';
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-quick-cue]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sendDirectorCue(btn.dataset.quickCue, btn.dataset.cueStyle || 'info');
+    });
+  });
 
   // ============================================
   // Sync Online Reporters onto the 12 Monitors
@@ -876,7 +990,8 @@
     });
   }
 
-  // Initialize the 12-camera wall immediately so it looks pro right away!
+  // Initialize the 6-slot mini-preview rack and 12-camera wall immediately!
+  initSixSlots();
   initTwelveMonitors();
 
   pinLoginBtn.addEventListener('click', () => connectStudio(studioPinInput.value));

@@ -554,6 +554,25 @@ io.on('connection', (socket) => {
     }
   });
 
+  // 8b. Studio -> Visual Director Cue / Prompter Message on Reporter Camera Screen (Malayalam & English)
+  socket.on('studio-cue', ({ targetSocketId, message, style, durationSec } = {}) => {
+    if (!studios.has(socket.id) || !message) return;
+    const payload = {
+      message: String(message).trim().slice(0, 140),
+      style: style || 'info',
+      durationSec: Math.min(Math.max(parseInt(durationSec || '9', 10), 3), 30),
+      sentAt: Date.now()
+    };
+    if (!payload.message) return;
+    if (targetSocketId === 'ALL') {
+      for (const repId of reporters.keys()) {
+        io.to(repId).emit('studio-cue', payload);
+      }
+    } else if (reporters.has(targetSocketId)) {
+      io.to(targetSocketId).emit('studio-cue', payload);
+    }
+  });
+
   // 9. Studio -> Remote Camera Control
   socket.on('remote-command', ({ targetSocketId, command, value } = {}) => {
     if (!studios.has(socket.id)) return;

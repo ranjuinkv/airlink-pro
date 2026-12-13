@@ -17,6 +17,8 @@
   const tallyFrame = document.getElementById('tallyFrame');
   const tallyBanner = document.getElementById('tallyBanner');
   const ifbBanner = document.getElementById('ifbBanner');
+  const cueBanner = document.getElementById('cueBanner');
+  const cueBannerText = document.getElementById('cueBannerText');
   const camIdLabel = document.getElementById('camIdLabel');
   const qualityLabel = document.getElementById('qualityLabel');
   const transportLabel = document.getElementById('transportLabel');
@@ -104,11 +106,32 @@
   const viewerPeers = new Map();
 
   let toastTimer = null;
+  let cueTimer = null;
   function showSaveToast(msg) {
     saveToast.textContent = msg;
     saveToast.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => saveToast.classList.remove('show'), 3500);
+  }
+
+  function showStudioCue(message, style = 'info', durationSec = 9) {
+    if (!cueBanner || !cueBannerText) return;
+    cueBannerText.textContent = message;
+    cueBanner.className = `active style-${style}`;
+    if (navigator.vibrate) {
+      navigator.vibrate(style === 'urgent' ? [150, 70, 150, 70, 150] : [100, 50, 100]);
+    }
+    clearTimeout(cueTimer);
+    cueTimer = setTimeout(() => {
+      cueBanner.className = '';
+    }, (durationSec || 9) * 1000);
+  }
+
+  if (cueBanner) {
+    cueBanner.addEventListener('click', () => {
+      clearTimeout(cueTimer);
+      cueBanner.className = '';
+    });
   }
 
   function checkOrientation() {
@@ -783,6 +806,10 @@
 
     socket.on('ifb-audio-chunk', ({ mimeType, data }) => {
       playIfbAudioChunk(mimeType, data);
+    });
+
+    socket.on('studio-cue', ({ message, style, durationSec }) => {
+      if (message) showStudioCue(message, style, durationSec);
     });
 
     socket.on('remote-command', async ({ command, value }) => {
