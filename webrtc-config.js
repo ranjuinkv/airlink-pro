@@ -43,9 +43,9 @@ window.AirLinkConfig = (function () {
 
   // High-Clarity 16:9 Horizontal Broadcast Presets
   const QUALITY_PRESETS = {
-    '480p': { width: 854, height: 480, frameRate: 25, maxBitrate: 1500000, relayBitrate: 1300000 },
-    '720p': { width: 1280, height: 720, frameRate: 30, maxBitrate: 3500000, relayBitrate: 3000000 },
-    '1080p': { width: 1920, height: 1080, frameRate: 30, maxBitrate: 6000000, relayBitrate: 4800000 }
+    '480p': { width: 854, height: 480, frameRate: 25, maxBitrate: 1500000, relayBitrate: 1200000 },
+    '720p': { width: 1280, height: 720, frameRate: 30, maxBitrate: 3500000, relayBitrate: 2200000 },
+    '1080p': { width: 1920, height: 1080, frameRate: 30, maxBitrate: 6000000, relayBitrate: 3500000 }
   };
 
   async function applyVideoBitrate(pc, qualityKey) {
@@ -65,10 +65,9 @@ window.AirLinkConfig = (function () {
     } catch (_) {}
   }
 
-  // Prefer hardware H.264 first for sharper broadcast clarity on Android, fallback to VP8/VP9!
+  // IMPORTANT: Desktop Chrome & vMix MSE ONLY decode VP8/VP9 inside video/webm (NEVER h264 in webm!)
   function pickRecorderMimeType() {
     const candidates = [
-      'video/webm;codecs=h264,opus',
       'video/webm;codecs=vp8,opus',
       'video/webm;codecs=vp9,opus',
       'video/webm;codecs=vp8',

@@ -402,29 +402,29 @@ body {
   justify-content: center;
 }
 
-/* 12-Reporter Multiviewer Grid (4x3 Broadcast Wall) */
+/* 12-Reporter Multiviewer Grid (Spacious 3x4 Broadcast Wall with Full Controls) */
 .reporters-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(270px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(350px, 1fr));
+  gap: 14px;
 }
 
-@media (max-width: 1320px) {
+@media (max-width: 1180px) {
   .reporters-grid {
-    grid-template-columns: repeat(3, minmax(240px, 1fr));
+    grid-template-columns: repeat(2, minmax(310px, 1fr));
   }
 }
 
-@media (max-width: 920px) {
-  .reporters-grid {
-    grid-template-columns: repeat(2, minmax(220px, 1fr));
-  }
-}
-
-@media (max-width: 560px) {
+@media (max-width: 680px) {
   .reporters-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.reporter-controls.standby-dim {
+  opacity: 0.42;
+  pointer-events: none;
+  filter: grayscale(0.35);
 }
 
 /* Looping AirLink Pro Animated Logo Standby Screen */

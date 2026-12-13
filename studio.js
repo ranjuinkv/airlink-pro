@@ -107,28 +107,31 @@
 
         <div class="audio-vu-wrap"><div class="audio-vu-bar" id="mon-vu-${m}"></div></div>
 
-        <!-- Standby Footer (shown when monitor is empty) -->
-        <div class="monitor-standby-footer" id="mon-empty-footer-${m}">
-          <span class="mon-ready">${monLabel} • Waiting for Reporter</span>
-          <span style="color: var(--cyan); font-weight: 700; font-size: 10px;">Developed by Ranju</span>
-        </div>
-
-        <!-- Active Broadcast Controls (shown when reporter is connected to this monitor) -->
-        <div class="reporter-controls" id="mon-controls-${m}" style="display:none;">
-          <div class="control-row" id="mon-slotbtns-${m}"></div>
-          <div class="control-row">
-            <button class="btn btn-sm btn-cyan ifb-btn" id="mon-ifb-${m}">🎙️ IFB</button>
-            <button class="btn btn-sm" id="mon-audio-${m}" title="Listen in Studio">🔇</button>
-            <button class="btn btn-sm btn-red" id="mon-onair-${m}">ON AIR</button>
-            <button class="btn btn-sm btn-amber" id="mon-prev-${m}">STBY</button>
+        <!-- Full Broadcast Controls (always visible so no options disappear; active when reporter connects) -->
+        <div class="reporter-controls standby-dim" id="mon-controls-${m}">
+          <div class="control-row" id="mon-slotbtns-${m}">
+            <span class="control-label">vMix Slot:</span>
+            <button class="btn btn-sm slot-quick-btn">S1</button>
+            <button class="btn btn-sm slot-quick-btn">S2</button>
+            <button class="btn btn-sm slot-quick-btn">S3</button>
+            <button class="btn btn-sm slot-quick-btn">S4</button>
+            <button class="btn btn-sm slot-quick-btn">S5</button>
+            <button class="btn btn-sm slot-quick-btn">S6</button>
           </div>
           <div class="control-row">
-            <button class="btn btn-sm" id="mon-flip-${m}" title="Flip Camera">🔄</button>
-            <button class="btn btn-sm" id="mon-torch-${m}" title="Toggle Flash">🔦</button>
-            <button class="btn btn-sm" id="mon-mute-${m}" title="Mute Reporter Mic">🎤</button>
-            <select class="remote-select" id="mon-qual-${m}" title="Video Quality" style="flex:1;">
-              <option value="480p">480p (4G)</option>
-              <option value="720p">720p HD</option>
+            <button class="btn btn-sm btn-cyan ifb-btn" id="mon-ifb-${m}">🎙️ TALKBACK (IFB)</button>
+            <button class="btn btn-sm" id="mon-audio-${m}" title="Listen to reporter audio in Studio">🔇 Monitor</button>
+            <button class="btn btn-sm btn-red" id="mon-onair-${m}">ON AIR</button>
+            <button class="btn btn-sm btn-amber" id="mon-prev-${m}">STANDBY</button>
+          </div>
+          <div class="control-row">
+            <span class="control-label">Remote:</span>
+            <button class="btn btn-sm" id="mon-flip-${m}" title="Switch Front/Back Camera">🔄 Flip</button>
+            <button class="btn btn-sm" id="mon-torch-${m}" title="Toggle Camera Flash">🔦 Flash</button>
+            <button class="btn btn-sm" id="mon-mute-${m}" title="Remote Mute Reporter Mic">🎤 Mute</button>
+            <select class="remote-select" id="mon-qual-${m}" title="Change Video Quality" style="flex:1;">
+              <option value="480p">480p (Low 4G)</option>
+              <option value="720p" selected>720p HD</option>
               <option value="1080p">1080p FHD</option>
             </select>
           </div>
@@ -165,8 +168,17 @@
     document.getElementById(`mon-camtag-${m}`).textContent = monLabel;
     document.getElementById(`mon-tallypill-${m}`).style.display = 'none';
     document.getElementById(`mon-meta-bar-${m}`).style.display = 'none';
-    document.getElementById(`mon-empty-footer-${m}`).style.display = 'flex';
-    document.getElementById(`mon-controls-${m}`).style.display = 'none';
+    const ctrl = document.getElementById(`mon-controls-${m}`);
+    if (ctrl) ctrl.classList.add('standby-dim');
+    document.getElementById(`mon-audio-${m}`).textContent = '🔇 Monitor';
+    document.getElementById(`mon-audio-${m}`).classList.remove('btn-cyan');
+    document.getElementById(`mon-ifb-${m}`).textContent = '🎙️ TALKBACK (IFB)';
+    document.getElementById(`mon-ifb-${m}`).classList.remove('active');
+    document.getElementById(`mon-onair-${m}`).classList.remove('active');
+    document.getElementById(`mon-prev-${m}`).classList.remove('active');
+    document.getElementById(`mon-mute-${m}`).textContent = '🎤 Mute';
+    document.getElementById(`mon-mute-${m}`).classList.remove('btn-red');
+    document.getElementById(`mon-torch-${m}`).classList.remove('btn-amber');
     document.getElementById(`mon-vu-${m}`).style.width = '0%';
   }
 
@@ -226,7 +238,7 @@
       entry.monitorAudio = !entry.monitorAudio;
       videoEl.muted = !entry.monitorAudio;
       btn.classList.toggle('btn-cyan', entry.monitorAudio);
-      btn.textContent = entry.monitorAudio ? '🔊' : '🔇';
+      btn.textContent = entry.monitorAudio ? '🔊 Listening' : '🔇 Monitor';
     });
 
     document.getElementById(`mon-onair-${m}`).addEventListener('click', () => {
@@ -281,7 +293,7 @@
     const btn = document.getElementById(`mon-ifb-${m}`);
     if (!btn) return;
     btn.classList.toggle('active', active);
-    btn.textContent = active ? '🎙️ LIVE' : '🎙️ IFB';
+    btn.textContent = active ? '🎙️ IFB LIVE (STOP)' : '🎙️ TALKBACK (IFB)';
   }
 
   // =========================
@@ -718,12 +730,12 @@
         ${bat ? `<span class="tel-chip">${bat}</span>` : ''}
       `;
 
-      document.getElementById(`mon-empty-footer-${m}`).style.display = 'none';
-      document.getElementById(`mon-controls-${m}`).style.display = 'flex';
+      const ctrl = document.getElementById(`mon-controls-${m}`);
+      if (ctrl) ctrl.classList.remove('standby-dim');
 
       // Quick vMix Slot Route Buttons (S1..S6)
       const slotRow = document.getElementById(`mon-slotbtns-${m}`);
-      slotRow.innerHTML = `<span class="control-label">vMix:</span>`;
+      slotRow.innerHTML = `<span class="control-label">vMix Slot:</span>`;
       for (let i = 1; i <= MAX_SLOTS; i++) {
         const assigned = rep.assignedSlots && rep.assignedSlots.includes(i);
         const btn = document.createElement('button');
@@ -749,7 +761,7 @@
       const muteBtn = document.getElementById(`mon-mute-${m}`);
       if (muteBtn) {
         muteBtn.classList.toggle('btn-red', rep.muted);
-        muteBtn.textContent = rep.muted ? '🔇' : '🎤';
+        muteBtn.textContent = rep.muted ? '🔇 Unmute' : '🎤 Mute';
       }
     });
   }
