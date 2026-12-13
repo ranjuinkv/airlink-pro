@@ -127,27 +127,37 @@
     <div class="dev-credit">Developed by Ranju</div>
   </footer>
 
-  <!-- Studio PIN Login Modal -->
-  <div class="modal-backdrop" id="pinModal">
-    <div class="modal-card">
+  <!-- Studio PIN Login Modal with Cinematic Broadcast Background Animation -->
+  <div class="modal-backdrop login-backdrop" id="pinModal">
+    <canvas id="loginBgCanvas" class="login-bg-canvas"></canvas>
+    <div class="login-bg-grid"></div>
+    <div class="login-orb orb-cyan"></div>
+    <div class="login-orb orb-red"></div>
+
+    <div class="modal-card login-card-glass">
       <div class="modal-brand">
-        <img src="/assets/airlink-pro-logo.svg" alt="AirLink Pro" />
-        <h2 style="font-size: 22px;">AirLink <span class="pro-badge">PRO</span></h2>
-        <div style="font-size: 13px; color: var(--text-secondary);">
-          Studio Receiver Control Room Login
+        <div class="login-logo-wrap">
+          <div class="login-ring"></div>
+          <div class="login-ring r2"></div>
+          <img src="/assets/airlink-pro-logo.svg" alt="AirLink Pro" />
+        </div>
+        <h2 style="font-size: 26px; letter-spacing: 0.6px;">AirLink <span class="pro-badge" style="font-size:12px;">PRO</span></h2>
+        <div class="login-channel-pill">KOZHIKODE VISION • LIVE CONTROL ROOM</div>
+        <div style="font-size: 12px; color: var(--text-secondary);">
+          12-Cam Multiviewer • 6 vMix Slots • Talkback IFB
         </div>
       </div>
       <div>
-        <label for="studioPinInput" style="font-size: 12px; color: var(--text-secondary); display:block; margin-bottom:6px;">
+        <label for="studioPinInput" style="font-size: 12px; color: var(--text-secondary); display:block; margin-bottom:6px; font-weight:600;">
           Studio Access PIN (Default: 1234)
         </label>
         <input type="password" id="studioPinInput" class="input-field" placeholder="Enter Studio PIN" value="1234" />
         <div class="error-msg" id="pinError"></div>
       </div>
-      <button class="btn btn-cyan" id="pinLoginBtn" style="justify-content:center; padding: 12px; font-size: 14px;">
-        Connect to Studio Control Room
+      <button class="btn btn-cyan login-submit-btn" id="pinLoginBtn">
+        📡 Connect to Studio Control Room
       </button>
-      <div style="text-align:center; font-size: 12px; color: var(--text-muted);">
+      <div style="text-align:center; font-size: 12px; color: #94a3b8; letter-spacing: 0.5px;">
         Developed by <strong style="color: var(--cyan);">Ranju</strong>
       </div>
     </div>

@@ -896,6 +896,7 @@
         studioAuthenticated = true;
         pinError.textContent = '';
         pinModal.classList.add('hidden');
+        stopLoginBgAnimation();
         serverDot.className = 'dot green';
         serverStatusText.textContent = 'Studio Online';
 
@@ -990,9 +991,135 @@
     });
   }
 
-  // Initialize the 6-slot mini-preview rack and 12-camera wall immediately!
+  // ========================================================
+  // Cinematic Broadcast Signal Network Canvas on Login Screen
+  // (Automatically stops after login -> 0% CPU during live TV!)
+  // ========================================================
+  let loginAnimRaf = null;
+
+  function startLoginBgAnimation() {
+    const canvas = document.getElementById('loginBgCanvas');
+    if (!canvas || pinModal.classList.contains('hidden')) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let W = 0;
+    let H = 0;
+    const resize = () => {
+      W = canvas.width = window.innerWidth;
+      H = canvas.height = window.innerHeight;
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const nodeCount = 46;
+    const nodes = Array.from({ length: nodeCount }, (_, i) => ({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      vx: (Math.random() - 0.5) * 0.65,
+      vy: (Math.random() - 0.5) * 0.65,
+      r: Math.random() * 2.2 + 1.4,
+      isRed: i % 6 === 0
+    }));
+
+    const waves = [
+      { r: 80, maxR: 620, speed: 1.4, red: false },
+      { r: 300, maxR: 620, speed: 1.4, red: true },
+      { r: 510, maxR: 620, speed: 1.4, red: false }
+    ];
+
+    let tick = 0;
+
+    function draw() {
+      if (pinModal.classList.contains('hidden')) {
+        loginAnimRaf = null;
+        return;
+      }
+      tick++;
+      ctx.clearRect(0, 0, W, H);
+
+      const cx = W / 2;
+      const cy = H / 2;
+
+      // 1. Expanding Broadcast Radar Signal Rings from Center
+      waves.forEach((w) => {
+        w.r += w.speed;
+        if (w.r > w.maxR) w.r = 70;
+        const alpha = Math.max(0, (1 - w.r / w.maxR) * 0.28);
+        ctx.beginPath();
+        ctx.arc(cx, cy, w.r, 0, Math.PI * 2);
+        ctx.strokeStyle = w.red
+          ? `rgba(255, 42, 75, ${alpha.toFixed(3)})`
+          : `rgba(0, 229, 255, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      });
+
+      // 2. Subtle Broadcast Waveform Across Lower Horizon
+      ctx.beginPath();
+      const waveY = H * 0.84;
+      for (let x = 0; x <= W; x += 14) {
+        const y =
+          waveY +
+          Math.sin(x * 0.012 + tick * 0.045) * 18 +
+          Math.cos(x * 0.028 - tick * 0.03) * 8;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.16)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // 3. Moving Camera Uplink Nodes & Interconnected Signal Beams
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        n.x += n.vx;
+        n.y += n.vy;
+        if (n.x < 0 || n.x > W) n.vx *= -1;
+        if (n.y < 0 || n.y > H) n.vy *= -1;
+
+        for (let j = i + 1; j < nodes.length; j++) {
+          const m = nodes[j];
+          const dx = n.x - m.x;
+          const dy = n.y - m.y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < 155) {
+            const a = (1 - dist / 155) * 0.24;
+            ctx.beginPath();
+            ctx.moveTo(n.x, n.y);
+            ctx.lineTo(m.x, m.y);
+            ctx.strokeStyle =
+              n.isRed || m.isRed
+                ? `rgba(255, 42, 75, ${a.toFixed(3)})`
+                : `rgba(0, 229, 255, ${a.toFixed(3)})`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+        ctx.fillStyle = n.isRed ? 'rgba(255, 42, 75, 0.85)' : 'rgba(0, 229, 255, 0.85)';
+        ctx.fill();
+      }
+
+      loginAnimRaf = requestAnimationFrame(draw);
+    }
+
+    draw();
+  }
+
+  function stopLoginBgAnimation() {
+    if (loginAnimRaf) {
+      cancelAnimationFrame(loginAnimRaf);
+      loginAnimRaf = null;
+    }
+  }
+
+  // Initialize the 6-slot mini-preview rack, 12-camera wall, and cinematic login animation!
   initSixSlots();
   initTwelveMonitors();
+  startLoginBgAnimation();
 
   pinLoginBtn.addEventListener('click', () => connectStudio(studioPinInput.value));
   studioPinInput.addEventListener('keydown', (e) => {
