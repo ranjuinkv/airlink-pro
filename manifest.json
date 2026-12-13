@@ -9,10 +9,16 @@
   "theme_color": "#0B0F1A",
   "icons": [
     {
+      "src": "/assets/airlink-pro-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
       "src": "/assets/airlink-pro-logo.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

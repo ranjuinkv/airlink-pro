@@ -66,12 +66,14 @@ window.AirLinkConfig = (function () {
   }
 
   // IMPORTANT: Desktop Chrome & vMix MSE ONLY decode VP8/VP9 inside video/webm (NEVER h264 in webm!)
+  // Keep video/mp4 strictly LAST so Android always picks vp8,opus while iPhone Safari can still record .mp4!
   function pickRecorderMimeType() {
     const candidates = [
       'video/webm;codecs=vp8,opus',
       'video/webm;codecs=vp9,opus',
       'video/webm;codecs=vp8',
-      'video/webm'
+      'video/webm',
+      'video/mp4'
     ];
     for (const mime of candidates) {
       if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
